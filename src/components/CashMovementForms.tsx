@@ -211,6 +211,9 @@ export function MerchantCashOutForm({ initialMerchantId, onDone }: { initialMerc
     const err = validatePaymentSplits(splits);
     if (err) return toast.error(err);
     const valid = filterValidSplits(splits);
+    if (valid.some((row) => row.source === "merchant" && row.merchant_id === merchantId)) {
+      return toast.error("لا يمكن الصرف من حساب التاجر إلى نفس الحساب");
+    }
     const currencyErr = validateSingleCurrency(valid);
     if (currencyErr) return toast.error(currencyErr);
 

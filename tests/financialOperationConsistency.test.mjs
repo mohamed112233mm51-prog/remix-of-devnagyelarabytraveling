@@ -80,6 +80,7 @@ before(async () => {
   const update = migration("20261111213000_financial_operation_consistency");
   await db.exec(update);
   await db.exec(update);
+  await db.exec(migration("20261115224918_reject_same_account_transfers"));
 });
 after(() => db.close());
 beforeEach(async () => {
@@ -105,7 +106,8 @@ async function rpc(name, args, casts) {
 }
 const cancel = (table, key, state = true) => rpc("set_financial_cancel_state_atomic", [table, key, state, "سبب"], ["text", "uuid", "boolean", "text"]);
 const edit = (table, key, patch, splits = []) => rpc("update_financial_transaction_atomic", [table, key, JSON.stringify(patch), JSON.stringify(splits)], ["text", "uuid", "jsonb", "jsonb"]);
-const save = (key, rows) => rpc("execute_financial_atomic", [key, "fixture", JSON.stringify(rows), "{}"], ["uuid", "text", "jsonb", "jsonb"]);
+const save = (key, rows, fingerprint = "fixture") =>
+  rpc("execute_financial_atomic", [key, fingerprint, JSON.stringify(rows), "{}"], ["uuid", "text", "jsonb", "jsonb"]);
 const record = (table, row) => ({table,row});
 const split = (key, table, parent, amount, currency, method = "نقدي", cashBox = null, direction = "out") => ({
   id: id(key), source_table: table, source_id: parent, amount, gross_amount: amount,
@@ -190,6 +192,54 @@ test("counterpart permission failure rolls back the full payout and retry repair
   assert.ok((await get("transactions",id(3))).cancelled_at);
 });
 
+test("merchant payout rejects any self-funded split before writing and accepts other sources", async () => {
+  const recipient = id(901);
+  const otherMerchant = id(902);
+  const box = id(903);
+  const operation = id(100);
+  await insert("merchants", { id: recipient, merchant_name: "التاجر" });
+  await insert("merchants", { id: otherMerchant, merchant_name: "التاجر" });
+  await insert("cash_boxes", { id: box, balance: 100, currency: "EGP" });
+
+  const parent = record("transactions", {
+    id: operation, merchant_id: recipient, source_service_type: "merchant_cash_out",
+    date: day, currency: "EGP", paid: -50, total_paid: -50,
+  });
+  const companySplit = record("payment_splits", split(11, "transactions", operation, 20, "EGP", "نقدي", box));
+  const merchantSplit = record("payment_splits", split(12, "transactions", operation, 30, "EGP", "فودافون كاش"));
+  const rows = [parent, companySplit, merchantSplit];
+  const companySource = { source: "company", merchantId: null, method: "company_cash", currency: "EGP", amount: 20 };
+  const merchantSource = (merchantId) => ({
+    source: "merchant", merchantId, method: "merchant_wallet", currency: "EGP", amount: 30,
+  });
+  const fingerprint = (splits) => JSON.stringify({ merchantId: recipient, date: day, splits });
+
+  const walletOnly = [record("transactions", { ...parent.row, paid: -30, total_paid: -30 }), merchantSplit];
+  await assert.rejects(save(operation, walletOnly, fingerprint([merchantSource(recipient)])), /نفس الحساب/);
+  await assert.rejects(save(operation, rows, fingerprint([companySource, merchantSource(recipient)])), /نفس الحساب/);
+  await assert.rejects(save(operation, rows, fingerprint([companySource])), /مصدر الصرف غير مكتملة/);
+  await assert.rejects(save(operation, rows), /مصدر الصرف غير مكتملة/);
+  await assert.rejects(save(operation, [parent], fingerprint([])), /مصدر الصرف غير مكتملة/);
+  assert.equal(await get("transactions", operation), undefined);
+  assert.equal(await get("payment_splits", id(11)), undefined);
+  assert.equal(await get("payment_splits", id(12)), undefined);
+  assert.equal((await db.query("SELECT COUNT(*)::integer AS count FROM public.financial_operation_requests")).rows[0].count, 0);
+  assert.equal((await get("cash_boxes", box)).balance, 100);
+
+  const allowed = fingerprint([companySource, merchantSource(otherMerchant)]);
+  assert.equal((await save(operation, rows, allowed)).ok, true);
+  assert.equal((await save(operation, rows, allowed)).reused, true);
+  assert.equal((await get("cash_boxes", box)).balance, 80);
+
+  const next = id(101);
+  const companyOnly = [
+    record("transactions", { ...parent.row, id: next, paid: -20, total_paid: -20 }),
+    record("payment_splits", split(13, "transactions", next, 20, "EGP", "نقدي", box)),
+  ];
+  assert.equal((await save(next, companyOnly, fingerprint([companySource]))).ok, true);
+  assert.equal((await get("cash_boxes", box)).balance, 60);
+});
+
 test("cash-box transfer requires two balanced legs and changes both together", async () => {
   for (const [key,balance] of [[1,100],[2,0]]) await insert("cash_boxes",{id:id(key),balance,currency:"LYD"});
   const key=id(101);
@@ -198,6 +248,9 @@ test("cash-box transfer requires two balanced legs and changes both together", a
     record("payment_splits",split(12,"cash_box_transfer",key,40,"LYD","تحويل",id(2),"in")),
   ];
   await assert.rejects(save(key,rows.slice(0,1)),/طرفي تحويل الخزائن/);
+  const sameBox = [rows[0], record("payment_splits", { ...rows[1].row, cash_box_id: id(1) })];
+  await assert.rejects(save(key, sameBox), /طرفي تحويل الخزائن/);
+  assert.equal((await get("cash_boxes", id(1))).balance, 100);
   await save(key,rows);
   await edit("payment_splits",id(11),{},[{id:id(11),amount:55}]);
   assert.equal((await get("cash_boxes",id(1))).balance,45);
