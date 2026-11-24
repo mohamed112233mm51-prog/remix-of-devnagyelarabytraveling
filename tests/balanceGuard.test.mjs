@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { loadTsModule } from "./helpers/loadTsModule.mjs";
+import { loadFinancialSummary } from "./helpers/loadFinancialSummary.mjs";
 
 const db = loadTsModule("src/lib/db.ts", {
   "@/integrations/supabase/client": {}, react: {}, sonner: {},
@@ -12,6 +13,7 @@ function guard(balance = 348, currency = "EGP") {
   const boxes = [{ id: "insta", name: "خزينة إنستا الشركة", currency, balance,
     method_key: currency === "EGP" ? "company_instapay" : "company_usd" }];
   return loadTsModule("src/lib/balanceGuard.ts", {
+    "@/lib/financialSummary": loadFinancialSummary(db),
     react: { useMemo: fn => fn() },
     "@/lib/db": { ...db, useLive: () => ({ rows: boxes, loading: false }) },
     "@/hooks/useCompleteFinancialTables": { useCompleteFinancialTable: () => ({ rows: [], loading: false }) },

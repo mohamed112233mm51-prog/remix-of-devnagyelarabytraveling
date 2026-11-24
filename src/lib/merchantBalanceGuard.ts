@@ -4,10 +4,9 @@
  * The UI guard in `balanceGuard.ts` is fast but reads client caches. This
  * module is the FINAL authority: right before writing any outflow it asks the
  * database (full history, no pagination limits) whether the merchant actually
- * has enough balance, using the exact same formula as the UI guard
- * (transactions + company_transactions + merchant_cash_collections +
- * usd_treasury_transactions, cancelled rows excluded, no double-counting of
- * `merchant_cash_out_to_company`).
+ * has enough balance. `merchant_available_balance` mirrors the statement's
+ * `buildMerchantMovements` rules, including merchant InstaPay and collection
+ * currencies from payment_splits. The UI guard uses that same statement ledger.
  *
  * It NEVER mutates balances or historical data — it only reads.
  */

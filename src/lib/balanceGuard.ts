@@ -17,17 +17,12 @@ import {
   useLive,
   fmtBalance,
   normalizeCurrency,
-  merchantCashNet,
-  merchantCompanyOutflowAmount,
-  type Transaction,
-  type CompanyTransaction,
   type ExpenseDeduction,
-  type UsdTreasuryTransaction,
-  type MerchantCashCollection,
   type Merchant,
 } from "@/lib/db";
 import type { PaymentSplitRow } from "@/components/PaymentSplits";
 import { useCompleteMerchantFinancialData } from "@/hooks/useCompleteMerchantFinancialData";
+import { computeMerchantAggregates } from "@/lib/financialSummary";
 
 type CashBoxRow = {
   id: string;
@@ -185,6 +180,7 @@ export function useSourceBalances(): SourceBalances {
     companyTransactions: cTxns,
     collections,
     conversions: usdRows,
+    paymentSplits: merchantSplits,
   } = useCompleteMerchantFinancialData();
   const { rows: deductions } = useCompleteFinancialTable<ExpenseDeduction>("expense_deductions");
   // Kept for consumers that expect the hook to also react to these deps.
@@ -236,56 +232,15 @@ export function useSourceBalances(): SourceBalances {
     const cash = balanceInfoFor(resolveCompanyCashBoxForSplit(cashBoxes, "EGP", "company_cash"));
     const usd = balanceInfoFor(resolveCompanyCashBoxForSplit(cashBoxes, "USD", "company_cash"));
 
-    // Merchant balances (no cash_box mapping — aggregate raw movements)
+    // Use the statement ledger itself, including merchant InstaPay and the
+    // currencies recorded on collection splits. Do not maintain a second formula.
     const merchantBalance = new Map<string, number>();
-    const merchantKey = (id: string, currency: unknown) => `${id}|${normalizeCurrency(String(currency || "EGP"))}`;
-    const addMerchant = (id: string, currency: unknown, delta: number) => {
-      const key = merchantKey(id, currency);
-      merchantBalance.set(key, (merchantBalance.get(key) || 0) + delta);
-    };
-    const merchantCompanyOutSourceIds = new Set(
-      agentTxns
-        .filter((t: Transaction) => t.merchant_id && t.source_service_type === "merchant_cash_out_to_company")
-        .map((t: Transaction) => (t as any).source_service_id)
-        .filter(Boolean),
-    );
-    for (const t of agentTxns) {
-      if (!t.merchant_id) continue;
-      if ((t as any).cancelled_at) continue;
-      const cur = (t as any).payment_currency || (t as any).currency || "EGP";
-      if (t.source_service_type === "merchant_cash_out") {
-        addMerchant(t.merchant_id, cur, Math.abs(Number(t.paid || 0)));
-        continue;
-      }
-      if (t.source_service_type === "merchant_cash_out_to_company") {
-        addMerchant(t.merchant_id, cur, -Math.abs(Number(t.paid || 0)));
-        continue;
-      }
-      if (t.source_service_type === "merchant_cash_out_to_agent") {
-        addMerchant(t.merchant_id, cur, -Math.abs(Number(t.paid || 0)));
-        continue;
-      }
-      const net = merchantCashNet(t) + Number(t.merchant_cash_physical_amount || 0);
-      addMerchant(t.merchant_id, cur, net);
-    }
-    for (const t of cTxns) {
-      if (!t.merchant_id) continue;
-      if ((t as any).cancelled_at) continue;
-      if (merchantCompanyOutSourceIds.has(t.id)) continue;
-      const cur = (t as any).payment_currency || (t as any).currency || "EGP";
-      const net = merchantCompanyOutflowAmount(t);
-      addMerchant(t.merchant_id, cur, -net);
-    }
-    for (const c of collections) {
-      if ((c as any).cancelled_at) continue;
-      const cur = (c as any).opening_currency || (c as any).currency || "EGP";
-      addMerchant(c.merchant_id, cur, -Number(c.amount || 0));
-    }
-    for (const r of usdRows) {
-      if (r.type !== "conversion" || !r.merchant_id) continue;
-      if ((r as any).cancelled_at) continue;
-      if (r.source_type === "merchant_wallet" || r.source_type === "merchant_physical") {
-        addMerchant(r.merchant_id, "EGP", -Number(r.egp_amount || 0));
+    const merchantTotals = computeMerchantAggregates({
+      txns: agentTxns, companyTxns: cTxns, collections, usdRows, splits: merchantSplits,
+    });
+    for (const [merchantId, totals] of merchantTotals) {
+      for (const { currency, amount } of totals.balance.entries({ includeZero: true })) {
+        merchantBalance.set(`${merchantId}|${currency}`, amount);
       }
     }
 
@@ -297,7 +252,7 @@ export function useSourceBalances(): SourceBalances {
       cashBoxBalanceByIdCurrency,
       merchantBalance,
     };
-  }, [cashBoxes, paymentSplits, cashBoxesLoading, paymentSplitsLoading, agentTxns, cTxns, usdRows, collections]);
+  }, [cashBoxes, paymentSplits, cashBoxesLoading, paymentSplitsLoading, agentTxns, cTxns, usdRows, collections, merchantSplits]);
 }
 
 

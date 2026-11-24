@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { PGlite } from "@electric-sql/pglite";
 import { loadTsModule } from "./helpers/loadTsModule.mjs";
+import { loadFinancialSummary } from "./helpers/loadFinancialSummary.mjs";
 
 const database = new PGlite();
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
@@ -64,6 +65,7 @@ function formHarness(visibleBalance) {
   const data = loadTsModule("src/lib/db.ts", { "@/integrations/supabase/client": { supabase }, react, sonner: {}, "@/hooks/useCompleteFinancialTables": {} });
   const db = { ...data, useLive: table => ({ rows: table === "cash_boxes" ? boxes : [], loading: false }) };
   const guard = loadTsModule("src/lib/balanceGuard.ts", { react, "@/lib/db": db,
+    "@/lib/financialSummary": loadFinancialSummary(db),
     "@/hooks/useCompleteFinancialTables": { useCompleteFinancialTable: () => ({ rows: [], loading: false }) },
     "@/hooks/useCompleteMerchantFinancialData": { useCompleteMerchantFinancialData: () => ({ transactions: [], companyTransactions: [], collections: [], conversions: [] }) },
   });

@@ -529,9 +529,9 @@ export function buildMerchantMovements(
     collections: MerchantCashCollection[];
     conversions: UsdTreasuryTransaction[];
     /**
-     * payment_splits — يُستخدَم فقط لاستخراج عملة تحصيلات تاجر الكاش العادية
-     * (`merchant_cash_collections` لا يحتوي عمود currency لسجلات التحصيل).
-     * لا يُجمَع كمبلغ إضافي على الإطلاق.
+     * payment_splits supplies ordinary collection currencies and merchant
+     * InstaPay income missing from the transaction's wallet/cash fields.
+     * Counterpart transactions are excluded from income by buildMerchantMovementInputs.
      */
     splits?: readonly CollectionSplitRow[] | null;
   },
