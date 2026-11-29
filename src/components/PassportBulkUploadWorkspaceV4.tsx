@@ -488,7 +488,7 @@ export function PassportBulkUploadWorkspaceV4() {
           <label style={{ fontSize: 11, fontWeight: 800 }}>نوع المسافر<select style={inputStyle} disabled={!editable} value={r.passenger_type} onChange={(e) => updateRow(r.id, { passenger_type: e.target.value })}><option value="">—</option>{opts(passengerTypes, r.passenger_type)}</select></label>
           <label style={{ fontSize: 11, fontWeight: 800 }}>رقم الجواز
             <input style={inputStyle} disabled={!editable} value={r.passport} onChange={(e) => updateRow(r.id, { passport: e.target.value })} />
-            <PassportExpiryNotice passport={r.passport} expiryDate={r.passport_expiry_date} notify={r.state !== "saved"} />
+            <PassportExpiryNotice expiryDate={r.passport_expiry_date} />
           </label>
           <label style={{ fontSize: 11, fontWeight: 800 }}>تاريخ انتهاء الجواز
             <DateInput value={r.passport_expiry_date} disabled={!editable} style={inputStyle} ariaLabel="تاريخ انتهاء الجواز"

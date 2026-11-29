@@ -10,8 +10,8 @@ Africa/Cairo. It remains valid on the printed expiry day. The warning is advisor
 and does not prevent saving an execution.
 
 All active execution entry paths use `PassportExpiryNotice` immediately below the
-passport-number field. It uses the system's navy/gold palette for both an inline
-status and an informational toast, with no red/error style. It clears when the
+passport-number field. It uses the system's navy/gold palette for an inline
+status only, with no floating toast or red/error style. It clears when the
 date is corrected/removed and refreshes after midnight or window focus.
 
 | Entry path | Date lifecycle |
@@ -38,7 +38,7 @@ or financial rows. The development commit does not apply it to a hosted database
 ## Verification
 
 - `npm run test:passport-expiry`: valid/expired/today/leap-day dates, Arabic digits,
-  navy/gold presentation, notification deduplication, correction, midnight refresh,
+  navy/gold inline presentation without floating notifications, correction, midnight refresh,
   single prefill, actual bulk image handlers, draft restoration and importer data.
 - `npm run test:execution-pricing`: real execution form, advisory warning below its
   passport input, expired-date save, corrections, draft/reopen and existing pricing.

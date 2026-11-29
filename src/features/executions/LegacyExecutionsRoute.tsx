@@ -881,7 +881,7 @@ function ExecutionForm({
         </Field>
         <Field label="رقم الجواز">
           <input value={form.passport} onChange={(e) => setForm({ ...form, passport: e.target.value })} style={inputStyle} />
-          <PassportExpiryNotice passport={form.passport} expiryDate={form.passport_expiry_date} />
+          <PassportExpiryNotice expiryDate={form.passport_expiry_date} />
         </Field>
         <Field label="تاريخ انتهاء الجواز">
           <DateInput value={form.passport_expiry_date || ""} ariaLabel="تاريخ انتهاء الجواز"

@@ -48,34 +48,32 @@ function noticeHarness(initialProps) {
     day: next => { currentDay = next; timers.get(1)?.(); },
     unmount: () => { for (const cell of cells) cell?.cleanup?.(); } };
 }
-test("notice uses navy/gold inline styling and one matching informational toast, without a red error", () => {
+test("notice uses navy/gold inline styling without a floating notification", () => {
   const h = noticeHarness({ passport: "P123", expiryDate: "2020-01-01" });
   const node = h.render();
   assert.equal(node.props.role, "status");
   assert.equal(node.props.style.color, "#0f1b3d");
   assert.equal(node.props.style.background, "#fffaf0");
   assert.equal(node.props.style.border, "1px solid #d4af37");
-  assert.equal(h.notifications.length, 1);
-  assert.match(h.notifications[0].options.description, /P123.*منتهي الصلاحية/);
-  assert.deepEqual(h.notifications[0].options.style.color, node.props.style.color);
+  assert.equal(h.notifications.length, 0);
   h.render(); h.render();
-  assert.equal(h.notifications.length, 1);
+  assert.equal(h.notifications.length, 0);
   h.unmount();
   assert.equal(h.timers.size, 0); assert.equal(h.listeners.size, 0);
 });
-test("correcting or clearing the date removes the notice and a newly expired date can notify again", () => {
+test("correcting or clearing the date removes the inline notice without floating notifications", () => {
   const h = noticeHarness({ passport: "P123", expiryDate: "2020-01-01" }); h.render();
   for (const date of ["2030-01-01", "", null]) {
     h.setProps({ passport: "P123", expiryDate: date }); assert.equal(h.render(), null);
   }
   h.setProps({ passport: "P123", expiryDate: "2020-01-01" }); h.render();
-  assert.equal(h.notifications.length, 2);
+  assert.equal(h.notifications.length, 0);
 });
-test("open drafts refresh at Cairo midnight and saved bulk rows can show the notice without another toast", () => {
+test("open drafts refresh inline at Cairo midnight without floating notifications", () => {
   const h = noticeHarness({ passport: "P123", expiryDate: "2026-11-30" });
   assert.equal(h.render(), null);
   h.day("2026-12-01"); assert.ok(h.render());
-  assert.equal(h.notifications.length, 1);
-  const saved = noticeHarness({ passport: "P123", expiryDate: "2020-01-01", notify: false });
+  assert.equal(h.notifications.length, 0);
+  const saved = noticeHarness({ expiryDate: "2020-01-01" });
   assert.ok(saved.render()); assert.equal(saved.notifications.length, 0);
 });

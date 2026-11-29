@@ -408,7 +408,7 @@ test("manual execution expiry shows the branded notice below passport, saves exp
   await h.change("رقم الجواز", "P123"); await h.change("تاريخ انتهاء الجواز", "2020-01-01");
   const field = h.nodes().find(n => n.type === "field" && n.props.label === "رقم الجواز");
   assert.ok(h.nodes(field).some(n => n.props["data-passport-expiry-notice"] === "true"));
-  assert.ok(h.messages.includes("تنبيه صلاحية الجواز"));
+  assert.equal(h.messages.includes("تنبيه صلاحية الجواز"), false);
   await h.save();
   assert.equal(h.calls.find(c => c.method === "postExecutionFinancials").args.executionPatch.passport_expiry_date, "2020-01-01");
   await h.change("تاريخ انتهاء الجواز", "2035-01-01");
