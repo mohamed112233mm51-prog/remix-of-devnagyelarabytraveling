@@ -426,6 +426,7 @@ export type Execution = {
   national_id: string | null;
   dob: string | null;
   passport: string | null;
+  passport_expiry_date?: string | null;
   birth_place: string | null;
   agent_id: string | null;
   /** حالة الموافقة: بطيء / سريع / رفض أمني */

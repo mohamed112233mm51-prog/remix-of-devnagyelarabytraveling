@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { postExecutionFinancials } from "@/lib/executionPosting";
 import { splitExecutionServiceNames } from "./executionImportConfig";
+import { normalizePassportExpiryDate } from "@/lib/passportExpiry";
 
 export type ExecutionImportResult = { insertedIds: string[]; failed: number };
 
@@ -15,6 +16,8 @@ function executionCore(row: Record<string, any>, services: any[]) {
     national_id: row.national_id || null,
     dob: row.dob || null,
     passport: row.passport || null,
+    ...(Object.hasOwn(row, "passport_expiry_date")
+      ? { passport_expiry_date: normalizePassportExpiryDate(row.passport_expiry_date) } : {}),
     birth_place: row.birth_place || null,
     agent_id: row.agent_id || null,
     status: row.status || "",

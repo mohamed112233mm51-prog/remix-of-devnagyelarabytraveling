@@ -546,6 +546,7 @@ export type Database = {
           passenger_name: string
           passenger_type: string | null
           passport: string | null
+          passport_expiry_date: string | null
           services: Json
           status: string
           submission_id: string | null
@@ -574,6 +575,7 @@ export type Database = {
           passenger_name: string
           passenger_type?: string | null
           passport?: string | null
+          passport_expiry_date?: string | null
           services?: Json
           status?: string
           submission_id?: string | null
@@ -602,6 +604,7 @@ export type Database = {
           passenger_name?: string
           passenger_type?: string | null
           passport?: string | null
+          passport_expiry_date?: string | null
           services?: Json
           status?: string
           submission_id?: string | null

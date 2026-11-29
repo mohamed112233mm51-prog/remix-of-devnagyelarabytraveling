@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import { SummaryPeriodFilter } from "@/components/SummaryPeriodFilter";
 import { PassportScanner, type PassportScanData } from "@/components/PassportScanner";
+import { normalizePassportExpiryDate } from "@/lib/passportExpiry";
 import { ExecutionTripReconciliation } from "@/components/ExecutionTripReconciliation";
 import { cairoToday } from "@/lib/approvalFines";
 import { parseDisplayDate } from "@/lib/dateFormat";
@@ -128,6 +129,7 @@ function ExecutionsRouteWithPeriod() {
         national_id: data.national_id || "",
         dob: data.date_of_birth || null,
         passport: data.passport_number || "",
+        passport_expiry_date: normalizePassportExpiryDate(data.expiry_date),
         birth_place: data.place_of_birth || "",
         agent_id: null,
         status: "",

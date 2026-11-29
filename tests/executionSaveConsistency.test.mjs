@@ -175,6 +175,7 @@ before(async () => {
       "supabase/migrations/20261018020243_execution_save_financial_atomic.sql",
     ),
   );
+  await db.exec(read("supabase/migrations/20261129225317_execution_passport_expiry.sql"));
 });
 beforeEach(async () => {
   await db.exec("RESET ROLE");
@@ -186,6 +187,37 @@ beforeEach(async () => {
 });
 after(async () => {
   await db.close();
+});
+
+test("passport expiry saves, edits and clears through the same atomic RPC, including expired passports", async () => {
+  const ex = await create({ passport: "P123", passport_expiry_date: "2020-01-01" });
+  assert.equal(ex.passport_expiry_date, "2020-01-01");
+  assert.equal(await count("transactions"), 1);
+  assert.equal(await count("company_transactions"), 1);
+  await update({ passport_expiry_date: "2035-02-28" });
+  assert.equal((await row("executions", id(1))).passport_expiry_date, "2035-02-28");
+  await update({ passport_expiry_date: null }, { op: 102 });
+  assert.equal((await row("executions", id(1))).passport_expiry_date, null);
+  assert.equal(await count("transactions"), 1);
+  assert.equal(await count("company_transactions"), 1);
+});
+
+test("expiry migration is repeatable and does not change existing execution data or financial rows", async () => {
+  const ex = await create();
+  assert.equal(ex.passport_expiry_date, null);
+  const before = await digest();
+  await db.exec(read("supabase/migrations/20261129225317_execution_passport_expiry.sql"));
+  await db.exec(read("supabase/migrations/20261129225317_execution_passport_expiry.sql"));
+  assert.deepEqual(await digest(), before);
+});
+
+test("invalid expiry dates and loss of edit permission roll back the whole existing operation", async () => {
+  await create({ passport_expiry_date: "2030-01-01" });
+  const before = await digest();
+  await assert.rejects(update({ passport_expiry_date: "2030-02-30" }), /date|range/i);
+  assert.deepEqual(await digest(), before);
+  await assert.rejects(update({ passport_expiry_date: "2035-01-01" }, { op: 102, permissions: { edit: false } }), /صلاحية/);
+  assert.deepEqual(await digest(), before);
 });
 
 test("create saves canonical services and both ledgers, using Cairo posting day instead of future travel date", async () => {

@@ -8,6 +8,9 @@ import { usePerm } from "@/hooks/usePerm";
 import { refetchLiveTables, useDropdownOptions, useLive, withSelected, type Agent } from "@/lib/db";
 import { importExecutionRows } from "@/lib/dataImport/executionImport";
 import { deriveDobIsoFromEgyptianNationalId } from "@/lib/executionPassengerIdentity";
+import { normalizePassportExpiryDate } from "@/lib/passportExpiry";
+import { PassportExpiryNotice } from "@/components/PassportExpiryNotice";
+import { DateInput } from "@/components/inputs/DateInput";
 
 const MAX_BATCH_ITEMS = 50;
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
@@ -34,6 +37,7 @@ type BatchRow = {
   passenger_type_auto?: boolean;
   sex?: string | null;
   passport: string;
+  passport_expiry_date: string;
   birth_place: string;
   agent_id: string;
   approval_status: string;
@@ -68,7 +72,7 @@ function makeId() {
 function emptyRow(sourceLabel: string, pageNumber?: number): BatchRow {
   return {
     id: makeId(), sourceLabel, pageNumber, selected: false, state: "waiting", error: "", warnings: [], mrzVerified: false,
-    passenger_name: "", national_id: "", dob: "", passenger_type: "", passport: "", birth_place: "",
+    passenger_name: "", national_id: "", dob: "", passenger_type: "", passport: "", passport_expiry_date: "", birth_place: "",
     ...EMPTY_COMMON,
   };
 }
@@ -93,6 +97,7 @@ function normalizeStoredRows(value: unknown): BatchRow[] {
             ? "تعذر تأكيد الحفظ بعد إعادة تحميل الصفحة؛ راجع الصف ثم أعد المحاولة"
             : String(item.error || ""),
         warnings: Array.isArray(item.warnings) ? item.warnings.map(String) : [],
+        passport_expiry_date: normalizePassportExpiryDate(item.passport_expiry_date) || "",
       } as BatchRow;
     });
 }
@@ -154,6 +159,7 @@ function scanPatch(data: PassportScanData): Partial<BatchRow> {
     dob: derivedDobIso || data.date_of_birth || "",
     passenger_type: data.passenger_type || "", passenger_type_auto: data.passenger_type_auto, sex: data.sex,
     passport: data.passport_number || "",
+    passport_expiry_date: normalizePassportExpiryDate(data.expiry_date) || "",
     birth_place: data.place_of_birth || "",
   };
 }
@@ -408,6 +414,7 @@ export function PassportBulkUploadWorkspaceV4() {
         const payload = {
           passenger_name: r.passenger_name.trim(), national_id: r.national_id.trim() || null, dob: r.dob || null,
           passenger_type: r.passenger_type || null, passport: r.passport.trim() || null, birth_place: r.birth_place.trim() || null,
+          passport_expiry_date: normalizePassportExpiryDate(r.passport_expiry_date),
           agent_id: r.agent_id || null, status: r.approval_status || "", operation_status: r.operation_status || "",
           departure_from: r.departure_from || null, destination: r.destination || null, airline: r.airline || null, travel_date: r.travel_date || null,
           notes: null, approval_company_id: null, issue_date: null, approval_validity_enabled: false, services: [],
@@ -479,7 +486,14 @@ export function PassportBulkUploadWorkspaceV4() {
           }} /></label>
           <label style={{ fontSize: 11, fontWeight: 800 }}>تاريخ الميلاد<input style={inputStyle} type="date" disabled={!editable} value={r.dob} onChange={(e) => updateRow(r.id, { dob: e.target.value })} /></label>
           <label style={{ fontSize: 11, fontWeight: 800 }}>نوع المسافر<select style={inputStyle} disabled={!editable} value={r.passenger_type} onChange={(e) => updateRow(r.id, { passenger_type: e.target.value })}><option value="">—</option>{opts(passengerTypes, r.passenger_type)}</select></label>
-          <label style={{ fontSize: 11, fontWeight: 800 }}>رقم الجواز<input style={inputStyle} disabled={!editable} value={r.passport} onChange={(e) => updateRow(r.id, { passport: e.target.value })} /></label>
+          <label style={{ fontSize: 11, fontWeight: 800 }}>رقم الجواز
+            <input style={inputStyle} disabled={!editable} value={r.passport} onChange={(e) => updateRow(r.id, { passport: e.target.value })} />
+            <PassportExpiryNotice passport={r.passport} expiryDate={r.passport_expiry_date} notify={r.state !== "saved"} />
+          </label>
+          <label style={{ fontSize: 11, fontWeight: 800 }}>تاريخ انتهاء الجواز
+            <DateInput value={r.passport_expiry_date} disabled={!editable} style={inputStyle} ariaLabel="تاريخ انتهاء الجواز"
+              onChange={iso => updateRow(r.id, { passport_expiry_date: iso })} />
+          </label>
           <label style={{ fontSize: 11, fontWeight: 800 }}>محل الميلاد<input style={inputStyle} disabled={!editable} value={r.birth_place} onChange={(e) => updateRow(r.id, { birth_place: e.target.value })} /></label>
         </div>
       </div>;

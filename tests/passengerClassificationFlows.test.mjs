@@ -6,6 +6,7 @@ import { loadTsModule, flush, deferred } from "./helpers/loadTsModule.mjs";
 
 const identity = loadTsModule("src/lib/executionPassengerIdentity.ts");
 const core = loadTsModule("src/lib/passengerClassification.ts", { "./executionPassengerIdentity.ts": identity });
+const expiry = loadTsModule("src/lib/passportExpiry.ts", { "@/lib/dateFormat": loadTsModule("src/lib/dateFormat.ts") });
 const context = () => ({ configured: true, options: core.PASSENGER_CATEGORIES.map(c => ({ id: c.key, category: "passenger_type", value: "معتمد " + c.key, is_active: true })), mapping: Object.fromEntries(core.PASSENGER_CATEGORIES.map(c => [c.key, c.key])) });
 
 function setup(kind, editing, pricingOptions = {}) {
@@ -21,7 +22,8 @@ function setup(kind, editing, pricingOptions = {}) {
     useEffect(fn, deps) { const i = cursor++; if (!cells[i] || changed(cells[i].deps, deps)) effects.push(() => { cells[i]?.cleanup?.(); cells[i] = { deps, cleanup: fn() }; }); },
   };
   const jsx = (type, props, key) => typeof type === "function" && type.name !== "Field" ? type(props) : ({ type: typeof type === "function" ? "field" : type, props: props || {}, key });
-  const window = { sessionStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) } };
+  const window = { setInterval: () => 1, clearInterval() {}, addEventListener() {}, removeEventListener() {},
+    sessionStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) } };
   const persistent = loadTsModule("src/hooks/usePersistentState.ts", { react }, { window });
   const supabase = { from(table) {
     let payload, method = "select";
@@ -58,7 +60,13 @@ function setup(kind, editing, pricingOptions = {}) {
     "@/lib/executionCompanyPricing": { buildExecutionCompanyPricingContext: () => ({ context: null }), buildExecutionCompanyPurchasePricingContext: () => ({ context: null }) },
     "@/lib/executionPosting": { postExecutionFinancials: async args => { calls.push({ method: "postExecutionFinancials", args }); if (pricingOptions.saveFails) throw Error("فشل الحفظ التجريبي"); return { executionId: "saved" }; } },
     "@/lib/dateFormat": loadTsModule("src/lib/dateFormat.ts"),
+    "@/lib/passportExpiry": expiry,
   };
+  deps["@/components/PassportExpiryNotice"] = loadTsModule("src/components/PassportExpiryNotice.tsx", {
+    react, "react/jsx-runtime": { jsx, jsxs: jsx }, "lucide-react": {},
+    "@/lib/passportExpiry": expiry, "@/lib/approvalFines": { cairoToday: () => "2026-11-30" },
+    sonner: { toast: { message: message => messages.push(message) } },
+  }, { window });
   deps["@/hooks/useExecutionServicePricing"] = loadTsModule("src/hooks/useExecutionServicePricing.ts", { react, "@/lib/pricingMatch": deps["@/lib/pricingMatch"] });
   const path = kind === "settings" ? "src/components/PassengerClassificationSettings.tsx" : "src/features/executions/LegacyExecutionsRoute.tsx";
   let source = readFileSync(new URL("../" + path, import.meta.url), "utf8");
@@ -392,4 +400,29 @@ test("failed and unmatched explicit fetches preserve manual amounts and show fee
   assert.ok(h.nodes().some(n => n.props.role === "status" && JSON.stringify(n.props.children).includes("لا يوجد سعر مطابق")));
   mode = "error"; await h.fetchPrice("سعر البيع للوكيل"); assert.equal(h.control(saleLabel).props.value, 1350);
   await h.change("الوجهة", "بنغازي"); assert.equal(h.control(saleLabel).props.value, 1350);
+});
+
+test("manual execution expiry shows the branded notice below passport, saves expired dates and clears on correction", async () => {
+  const h = setup("execution"); await h.settle();
+  await h.change("الاسم", "مسافر"); await h.change("نوع المسافر", "معتمد male");
+  await h.change("رقم الجواز", "P123"); await h.change("تاريخ انتهاء الجواز", "2020-01-01");
+  const field = h.nodes().find(n => n.type === "field" && n.props.label === "رقم الجواز");
+  assert.ok(h.nodes(field).some(n => n.props["data-passport-expiry-notice"] === "true"));
+  assert.ok(h.messages.includes("تنبيه صلاحية الجواز"));
+  await h.save();
+  assert.equal(h.calls.find(c => c.method === "postExecutionFinancials").args.executionPatch.passport_expiry_date, "2020-01-01");
+  await h.change("تاريخ انتهاء الجواز", "2035-01-01");
+  assert.equal(h.nodes().filter(n => n.props["data-passport-expiry-notice"]).length, 0);
+});
+
+test("execution expiry survives a text draft and reopening a saved execution", async () => {
+  for (const mode of ["draft", "saved"]) {
+    const saved = { id: "historic", passenger_name: "مسافر", passport: "P123", passport_expiry_date: "2020-01-01", passenger_type: "معتمد male", services: [] };
+    const h = mode === "saved" ? setup("execution", saved) : setup("execution", null, { storage: {
+      "draft:execution:new:form": { passenger_name: "مسافر", passport: "P123", passport_expiry_date: "2020-01-01", passenger_type: "معتمد male" },
+    } });
+    await h.settle();
+    assert.equal(h.control("تاريخ انتهاء الجواز").props.value, "2020-01-01");
+    assert.equal(h.nodes().filter(n => n.props["data-passport-expiry-notice"]).length, 1);
+  }
 });

@@ -28,6 +28,8 @@ import { isAbsentStatus, ABSENT_FIELD_STYLE, ABSENT_ROW_STYLE } from "@/lib/abse
 import { SearchableSelect } from "@/components/inputs/SearchableSelect";
 import { NumberInput } from "@/components/inputs/NumberInput";
 import { DateInput } from "@/components/inputs/DateInput";
+import { PassportExpiryNotice } from "@/components/PassportExpiryNotice";
+import { normalizePassportExpiryDate } from "@/lib/passportExpiry";
 import { currencyShortLabel } from "@/lib/pricingMatch";
 import { useExecutionServicePricing, executionServicesForSave, type ExecutionServiceDraft } from "@/hooks/useExecutionServicePricing";
 import { useAuth } from "@/hooks/useAuth";
@@ -148,6 +150,7 @@ function ExecutionsPage() {
         national_id: sub.national_id,
         dob: sub.dob,
         passport: sub.passport,
+        passport_expiry_date: normalizePassportExpiryDate(sub.passport_expiry_date),
         birth_place: sub.birth_place,
         agent_id: sub.agent_id,
         status: "",
@@ -559,6 +562,7 @@ function ExecutionForm({
     dob: toDisplayDate(editing?.dob) || "",
     dob_source: (editing?.id && editing?.dob ? "manual" : "auto") as "manual" | "auto",
     passport: editing?.passport || "",
+    passport_expiry_date: editing?.passport_expiry_date || "",
     birth_place: editing?.birth_place || "",
     agent_id: editing?.agent_id || "",
     status: editing?.status || "",
@@ -809,6 +813,7 @@ function ExecutionForm({
       national_id: form.national_id || null,
       dob: parseDisplayDate(form.dob),
       passport: form.passport || null,
+      passport_expiry_date: normalizePassportExpiryDate(form.passport_expiry_date),
       birth_place: form.birth_place || null,
       agent_id: form.agent_id || null,
       status: form.status,
@@ -874,7 +879,14 @@ function ExecutionForm({
           <DateInput value={parseDisplayDate(form.dob) || ""} onChange={iso => updatePassengerIdentity({ dob: toDisplayDate(iso) || "" })} />
           {dobMismatch && <small role="status" style={{ color: "#b45309" }}>تاريخ الميلاد المدخل مختلف عن الرقم القومي ({toDisplayDate(nationalDob!)}). سيُعتمد التاريخ المدخل في الحفظ وحساب العمر.</small>}
         </Field>
-        <Field label="رقم الجواز"><input value={form.passport} onChange={(e) => setForm({ ...form, passport: e.target.value })} style={inputStyle} /></Field>
+        <Field label="رقم الجواز">
+          <input value={form.passport} onChange={(e) => setForm({ ...form, passport: e.target.value })} style={inputStyle} />
+          <PassportExpiryNotice passport={form.passport} expiryDate={form.passport_expiry_date} />
+        </Field>
+        <Field label="تاريخ انتهاء الجواز">
+          <DateInput value={form.passport_expiry_date || ""} ariaLabel="تاريخ انتهاء الجواز"
+            onChange={iso => setForm({ ...form, passport_expiry_date: iso })} />
+        </Field>
         <Field label="محل الميلاد"><input value={form.birth_place} onChange={(e) => setForm({ ...form, birth_place: e.target.value })} style={inputStyle} /></Field>
         <Field label="الوكيل">
           <SearchableSelect
