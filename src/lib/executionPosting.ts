@@ -8,6 +8,8 @@ import {
 } from "@/lib/financialIdempotency";
 import { refetchCompleteFinancialTables } from "@/hooks/useCompleteFinancialTables";
 import { refetchLiveTables } from "@/lib/db";
+import { cairoToday } from "@/lib/approvalFines";
+import { passportExpirySaveError } from "@/lib/passportExpiry";
 
 // Ignore independent, best-effort FX locking when detecting stale execution edits.
 // All operational fields, prices, service allocation and first posting date remain checked.
@@ -57,6 +59,8 @@ export async function postExecutionFinancials(input: {
     ? expectedSnapshot(input.expectedExecution)
     : null;
   const execution = { ...expected, ...input.executionPatch };
+  const expiryError = passportExpirySaveError(execution.passport_expiry_date, cairoToday());
+  if (expiryError) throw new Error(expiryError);
   const fingerprint = financialOperationFingerprint({
     action: "save",
     executionId: input.executionId || null,

@@ -18,6 +18,7 @@ function load(source, deps = {}) {
   );
   return module.exports;
 }
+const expiry = load(read("src/lib/passportExpiry.ts"), { "@/lib/dateFormat": load(read("src/lib/dateFormat.ts")) });
 const builder = load(read("src/lib/executionPostingRows.ts"));
 function client(
   response = {
@@ -41,6 +42,8 @@ function client(
       },
     },
     "@/lib/executionPostingRows": builder,
+    "@/lib/passportExpiry": expiry,
+    "@/lib/approvalFines": { cairoToday: () => "2026-11-30" },
     "@/lib/financialIdempotency": {
       financialOperationFingerprint: JSON.stringify,
       getOrCreateFinancialOperationId: () => "operation",
@@ -114,4 +117,23 @@ test("delete uses the same RPC with one delete action and the expected execution
   assert.equal(c.calls[0].args.p_rows.action, "delete");
   assert.deepEqual(c.calls[0].args.p_rows.rows, []);
   assert.equal(c.calls[0].args.p_rows.expected.id, "execution");
+});
+
+test("expired create and inherited edit are blocked before any RPC, success or refresh", async () => {
+  for (const args of [
+    { executionPatch: { ...patch, passport_expiry_date: "2020-01-01" } },
+    { executionId: "execution", executionPatch: { notes: "changed" }, expectedExecution: { ...patch, id: "execution", passport_expiry_date: "2020-01-01" } },
+  ]) {
+    const c = client();
+    await assert.rejects(c.api.postExecutionFinancials(args), { message: "لا يمكن حفظ التنفيذ، جواز الراكب منتهى بتاريخ 01/01/2020" });
+    assert.deepEqual([c.calls, c.confirmed, c.refreshed], [[], [], []]);
+  }
+});
+test("unknown, today and future expiry remain saveable; expired historical execution can be deleted", async () => {
+  for (const date of [null, "2026-11-30", "2035-01-01"]) {
+    const c = client(); await c.api.postExecutionFinancials({ executionPatch: { ...patch, passport_expiry_date: date } });
+    assert.equal(c.calls.length, 1);
+  }
+  const c = client(); await c.api.deleteExecutionWithFinancials("execution", { ...patch, id: "execution", passport_expiry_date: "2020-01-01" });
+  assert.equal(c.calls[0].args.p_rows.action, "delete");
 });

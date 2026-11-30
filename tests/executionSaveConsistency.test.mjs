@@ -176,6 +176,7 @@ before(async () => {
     ),
   );
   await db.exec(read("supabase/migrations/20261129225317_execution_passport_expiry.sql"));
+  await db.exec(read("supabase/migrations/20261130002836_reject_expired_execution_passports.sql"));
 });
 beforeEach(async () => {
   await db.exec("RESET ROLE");
@@ -189,9 +190,9 @@ after(async () => {
   await db.close();
 });
 
-test("passport expiry saves, edits and clears through the same atomic RPC, including expired passports", async () => {
-  const ex = await create({ passport: "P123", passport_expiry_date: "2020-01-01" });
-  assert.equal(ex.passport_expiry_date, "2020-01-01");
+test("passport expiry saves, edits and clears through the same atomic RPC, with optional known-valid dates", async () => {
+  const ex = await create({ passport: "P123", passport_expiry_date: "2034-01-01" });
+  assert.equal(ex.passport_expiry_date, "2034-01-01");
   assert.equal(await count("transactions"), 1);
   assert.equal(await count("company_transactions"), 1);
   await update({ passport_expiry_date: "2035-02-28" });
@@ -205,9 +206,12 @@ test("passport expiry saves, edits and clears through the same atomic RPC, inclu
 test("expiry migration is repeatable and does not change existing execution data or financial rows", async () => {
   const ex = await create();
   assert.equal(ex.passport_expiry_date, null);
+  await db.exec("UPDATE public.executions SET passport_expiry_date='2020-01-01'");
   const before = await digest();
   await db.exec(read("supabase/migrations/20261129225317_execution_passport_expiry.sql"));
   await db.exec(read("supabase/migrations/20261129225317_execution_passport_expiry.sql"));
+  await db.exec(read("supabase/migrations/20261130002836_reject_expired_execution_passports.sql"));
+  await db.exec(read("supabase/migrations/20261130002836_reject_expired_execution_passports.sql"));
   assert.deepEqual(await digest(), before);
 });
 
@@ -640,4 +644,45 @@ test("execution split guard sees linked payments but exposes no unrelated treasu
   const initial = await digest();
   await assert.rejects(remove(), /سداد خزينة/);
   assert.deepEqual(await digest(), initial);
+});
+
+test("direct RPC rejects expired creates in both statuses without any execution, ledger, audit or journal writes", async () => {
+  for (const status of ["منفذ", "قيد التنفيذ"]) {
+    const before = await digest();
+    await assert.rejects(create({ passport_expiry_date: "2020-01-01", operation_status: status }), { message: "لا يمكن حفظ التنفيذ، جواز الراكب منتهى بتاريخ 01/01/2020" });
+    assert.deepEqual(await digest(), before);
+  }
+});
+test("an omitted date patch cannot bypass the persisted expired passport; correcting it saves atomically", async () => {
+  await create({ passport_expiry_date: "2035-01-01" });
+  await db.exec("UPDATE public.executions SET passport_expiry_date='2020-01-01'");
+  const before = await digest();
+  await assert.rejects(update({ notes: "unrelated edit" }), /منتهى بتاريخ 01\/01\/2020/);
+  assert.deepEqual(await digest(), before);
+  await update({ passport_expiry_date: "2036-01-01" }, { op: 102 });
+  assert.equal((await row("executions", id(1))).passport_expiry_date, "2036-01-01");
+  assert.equal(await count("transactions"), 1); assert.equal(await count("company_transactions"), 1);
+});
+test("server date is Cairo today, including its boundary; optional expiry is still accepted", async () => {
+  const today = (await db.query("SELECT (clock_timestamp() AT TIME ZONE 'Africa/Cairo')::date::text AS d")).rows[0].d;
+  const ex = await create({ passport_expiry_date: today }); assert.equal(ex.passport_expiry_date, today);
+  await update({ passport_expiry_date: null });
+  assert.equal((await row("executions", id(1))).passport_expiry_date, null);
+});
+test("expired historical records remain deletable through the original atomic path", async () => {
+  await create(); await db.exec("UPDATE public.executions SET passport_expiry_date='2020-01-01'");
+  await remove();
+  for (const table of ["executions", "transactions", "company_transactions"]) assert.equal(await count(table), 0);
+});
+test("a lost-response retry reuses its completed request even when that passport later expires", async () => {
+  const req = plan({ patch: payload({ passport_expiry_date: "2035-01-01" }) });
+  await rpc(req); await db.exec("UPDATE public.executions SET passport_expiry_date='2020-01-01'");
+  const before = await digest(); const result = await rpc(req);
+  assert.equal(result.reused, true); assert.deepEqual(await digest(), before);
+});
+test("passport guard preserves the original function security and grants", async () => {
+  const fn = (await db.query("SELECT prosecdef,proconfig,proacl::text FROM pg_proc WHERE oid='public.replace_execution_financials_atomic(uuid,text,uuid,date,jsonb)'::regprocedure")).rows[0];
+  assert.equal(fn.prosecdef, false);
+  assert.ok(fn.proconfig.some(x => x.includes("search_path=public")));
+  assert.match(fn.proacl, /authenticated=X/);
 });

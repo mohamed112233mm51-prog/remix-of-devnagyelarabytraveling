@@ -58,10 +58,12 @@ function setup(kind, editing, pricingOptions = {}) {
     "@/lib/executionProfit": { loadCurrencyBuyRows: async () => [], aggregateExecutionByCurrency: () => ({ salesByCur: {}, costByCur: {}, profitByCur: {} }), computeExecutionProfitEGP: () => ({ status: "ready", profitEGP: 0, missingCurrencies: [] }) },
     "@/lib/pricingMatch": { currencyShortLabel: () => "ج.م", resolveAgentPrice: async ctx => { priceCalls.push(ctx); return pricingOptions.resolve ? pricingOptions.resolve(ctx) : { rule: null, agentPrice: null }; } },
     "@/lib/executionCompanyPricing": { buildExecutionCompanyPricingContext: () => ({ context: null }), buildExecutionCompanyPurchasePricingContext: () => ({ context: null }) },
-    "@/lib/executionPosting": { postExecutionFinancials: async args => { calls.push({ method: "postExecutionFinancials", args }); if (pricingOptions.saveFails) throw Error("فشل الحفظ التجريبي"); return { executionId: "saved" }; } },
+    "@/lib/executionPosting": { postExecutionFinancials: async args => { calls.push({ method: "postExecutionFinancials", args }); if (pricingOptions.saveFails) throw Error(pricingOptions.saveError || "فشل الحفظ التجريبي"); return { executionId: "saved" }; } },
     "@/lib/dateFormat": loadTsModule("src/lib/dateFormat.ts"),
     "@/lib/passportExpiry": expiry,
+    "@/lib/approvalFines": { cairoToday: () => "2026-11-30" },
   };
+  deps["@/components/PassportExpirySaveDialog"] = loadTsModule("src/components/PassportExpirySaveDialog.tsx", { "react/jsx-runtime": { jsx, jsxs: jsx }, "@/components/Modal": { Modal: "modal" } });
   deps["@/components/PassportExpiryNotice"] = loadTsModule("src/components/PassportExpiryNotice.tsx", {
     react, "react/jsx-runtime": { jsx, jsxs: jsx }, "lucide-react": {},
     "@/lib/passportExpiry": expiry, "@/lib/approvalFines": { cairoToday: () => "2026-11-30" },
@@ -402,7 +404,7 @@ test("failed and unmatched explicit fetches preserve manual amounts and show fee
   await h.change("الوجهة", "بنغازي"); assert.equal(h.control(saleLabel).props.value, 1350);
 });
 
-test("manual execution expiry shows the branded notice below passport, saves expired dates and clears on correction", async () => {
+test("manual execution expiry blocks saving expired passports with the ERP dialog and saves after correction", async () => {
   const h = setup("execution"); await h.settle();
   await h.change("الاسم", "مسافر"); await h.change("نوع المسافر", "معتمد male");
   await h.change("رقم الجواز", "P123"); await h.change("تاريخ انتهاء الجواز", "2020-01-01");
@@ -410,9 +412,18 @@ test("manual execution expiry shows the branded notice below passport, saves exp
   assert.ok(h.nodes(field).some(n => n.props["data-passport-expiry-notice"] === "true"));
   assert.equal(h.messages.includes("تنبيه صلاحية الجواز"), false);
   await h.save();
-  assert.equal(h.calls.find(c => c.method === "postExecutionFinancials").args.executionPatch.passport_expiry_date, "2020-01-01");
+  assert.equal(h.calls.filter(c => c.method === "postExecutionFinancials").length, 0);
+  const dialog = h.nodes().find(n => n.type === "modal" && n.props.title === "تعذر حفظ التنفيذ");
+  assert.equal(dialog.props.open, true);
+  assert.equal(dialog.props.children.props.children, "لا يمكن حفظ التنفيذ، جواز الراكب منتهى بتاريخ 01/01/2020");
+  dialog.props.onClose(); await h.settle();
+  await h.save();
+  assert.equal(h.calls.filter(c => c.method === "postExecutionFinancials").length, 0);
+  h.nodes().find(n => n.type === "modal" && n.props.title === "تعذر حفظ التنفيذ").props.onClose(); await h.settle();
   await h.change("تاريخ انتهاء الجواز", "2035-01-01");
   assert.equal(h.nodes().filter(n => n.props["data-passport-expiry-notice"]).length, 0);
+  await h.save();
+  assert.equal(h.calls.find(c => c.method === "postExecutionFinancials").args.executionPatch.passport_expiry_date, "2035-01-01");
 });
 
 test("execution expiry survives a text draft and reopening a saved execution", async () => {
@@ -425,4 +436,24 @@ test("execution expiry survives a text draft and reopening a saved execution", a
     assert.equal(h.control("تاريخ انتهاء الجواز").props.value, "2020-01-01");
     assert.equal(h.nodes().filter(n => n.props["data-passport-expiry-notice"]).length, 1);
   }
+});
+
+test("closing the warning does not allow an expired saved execution or resumed draft to save", async () => {
+  const saved = { id: "historic", passenger_name: "مسافر", passport: "P123", passport_expiry_date: "2020-01-01", passenger_type: "معتمد male", services: [] };
+  for (const h of [setup("execution", saved), setup("execution", null, { storage: { "draft:execution:new:form": saved } })]) {
+    await h.settle(); await h.save();
+    const dialog = h.nodes().find(n => n.type === "modal" && n.props.title === "تعذر حفظ التنفيذ");
+    assert.equal(dialog.props.open, true); dialog.props.onClose(); await h.settle(); await h.save();
+    assert.equal(h.calls.filter(c => c.method === "postExecutionFinancials").length, 0);
+  }
+});
+test("the actual form displays an authoritative RPC expiry rejection in the same ERP dialog", async () => {
+  const message = "لا يمكن حفظ التنفيذ، جواز الراكب منتهى بتاريخ 30/11/2026";
+  const h = setup("execution", { id: "historic", passenger_name: "مسافر", passport: "P123", passport_expiry_date: "2026-11-30", passenger_type: "معتمد male", services: [] }, { saveFails: true, saveError: message });
+  await h.settle(); await h.save();
+  assert.equal(h.calls.filter(c => c.method === "postExecutionFinancials").length, 1);
+  assert.equal(h.calls.filter(c => c.method === "done").length, 0);
+  const dialog = h.nodes().find(n => n.type === "modal" && n.props.title === "تعذر حفظ التنفيذ");
+  assert.equal(dialog.props.open, true); assert.equal(dialog.props.children.props.children, message);
+  assert.equal(h.messages.includes(message), false);
 });

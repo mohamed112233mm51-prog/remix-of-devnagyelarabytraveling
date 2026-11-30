@@ -13,10 +13,27 @@ export function normalizePassportExpiryDate(value: unknown): string | null {
 }
 
 /** Valid through the printed expiry day; compare date-only values in Cairo. */
-export function passportExpiryMessage(expiry: unknown, today: string): string | null {
+export function isPassportExpired(expiry: unknown, today: string): boolean {
   const iso = normalizePassportExpiryDate(expiry);
   const reference = normalizePassportExpiryDate(today);
-  return iso && reference && iso < reference
-    ? `جواز السفر منتهي الصلاحية منذ ${toDisplayDate(iso)}. يُرجى مراجعة الجواز قبل استكمال التنفيذ.`
+  return Boolean(iso && reference && iso < reference);
+}
+
+export function passportExpiryMessage(expiry: unknown, today: string): string | null {
+  return isPassportExpired(expiry, today)
+    ? `جواز السفر منتهي الصلاحية منذ ${toDisplayDate(normalizePassportExpiryDate(expiry))}. يُرجى مراجعة الجواز قبل استكمال التنفيذ.`
     : null;
+}
+
+const SAVE_ERROR_PREFIX = "لا يمكن حفظ التنفيذ، جواز الراكب منتهى بتاريخ";
+
+export function passportExpirySaveError(expiry: unknown, today: string): string | null {
+  return isPassportExpired(expiry, today)
+    ? `${SAVE_ERROR_PREFIX} ${toDisplayDate(normalizePassportExpiryDate(expiry))}`
+    : null;
+}
+
+/** Recognize the same database rejection without replacing unrelated errors. */
+export function isPassportExpirySaveError(message: unknown): boolean {
+  return String(message || "").startsWith(SAVE_ERROR_PREFIX);
 }

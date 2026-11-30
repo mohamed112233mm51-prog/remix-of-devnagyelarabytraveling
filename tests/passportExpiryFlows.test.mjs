@@ -46,7 +46,7 @@ test("single upload carries the read expiry into the existing execution prefill,
   assert.ok(!storage.get("execution:fromSubmission").includes("image"));
 });
 
-function bulkHarness({ raw = [scanData()], stored = [] } = {}) {
+function bulkHarness({ raw = [scanData()], stored = [], saveError = null } = {}) {
   const storage = new Map(stored.length ? [["passport-bulk-upload:text-draft:v4", JSON.stringify(stored)]] : []);
   const window = { sessionStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) }, confirm: () => true, location: { pathname: "/passport-bulk-upload" } };
   const cells = [], writes = [], ocrCalls = []; let cursor = 0, tree, readIndex = 0;
@@ -65,12 +65,15 @@ function bulkHarness({ raw = [scanData()], stored = [] } = {}) {
   }, { window });
   const importer = loadTsModule("src/lib/dataImport/executionImport.ts", {
     "@/integrations/supabase/client": {}, "@/lib/passportExpiry": expiry,
-    "@/lib/executionPosting": { postExecutionFinancials: async args => { writes.push(args); return { executionId: "saved" }; } },
+    "@/lib/executionPosting": { postExecutionFinancials: async args => { if (saveError) throw Error(saveError); writes.push(args); return { executionId: "saved" }; } },
     "./executionImportConfig": { splitExecutionServiceNames: () => [] },
   });
   const notice = () => null;
+  const dialog = () => null;
   const workspace = loadTsModule("src/components/PassportBulkUploadWorkspaceV4.tsx", {
     react, "react/jsx-runtime": { jsx, jsxs: jsx }, "lucide-react": {},
+    "@/components/PassportExpirySaveDialog": { PassportExpirySaveDialog: dialog },
+    "@/lib/approvalFines": { cairoToday: () => "2026-11-30" },
     "@/components/PassportScanner": scanner, "@/lib/passportExpiry": expiry,
     "@/components/PassportExpiryNotice": { PassportExpiryNotice: notice }, "@/components/inputs/DateInput": { DateInput: "date" },
     "@/hooks/usePerm": { usePerm: () => ({ create: true }) }, "@/lib/passengerClassification": classifier,
@@ -83,7 +86,7 @@ function bulkHarness({ raw = [scanData()], stored = [] } = {}) {
   const render = () => { cursor = 0; tree = workspace.PassportBulkUploadWorkspaceV4(); return tree; };
   const settle = async () => { for (let i = 0; i < 12; i++) { await flush(); await new Promise(resolve => setTimeout(resolve, 0)); render(); } };
   render();
-  return { writes, storage, ocrCalls, render, settle, get tree() { return tree; }, notice,
+  return { writes, storage, ocrCalls, render, settle, get tree() { return tree; }, notice, dialog,
     rows: () => JSON.parse(storage.get("passport-bulk-upload:text-draft:v4") || "[]"),
     upload: async (files, many = true) => { const input = nodes(tree).find(n => n.type === "input" && n.props.type === "file" && Boolean(n.props.multiple) === many && n.props.accept === "image/*");
       input.props.onChange({ currentTarget: { files } }); await settle(); },
@@ -93,7 +96,7 @@ function bulkHarness({ raw = [scanData()], stored = [] } = {}) {
   };
 }
 
-test("active bulk route preserves each scanned expiry under its passport, and saves through the unchanged import gateway", async () => {
+test("active bulk route preserves each scanned expiry under its passport, blocks the whole expired selection, then saves corrected dates through the existing gateway", async () => {
   const h = bulkHarness({ raw: [scanData("P123"), { ...scanData("P456", "2035-01-01"), national_id: "29001010100020", sex: "F" }] });
   const files = [new File(["fixture"], "one.jpg", { type: "image/jpeg" }), new File(["fixture"], "two.jpg", { type: "image/jpeg" })];
   await h.upload(files);
@@ -107,8 +110,14 @@ test("active bulk route preserves each scanned expiry under its passport, and sa
     assert.equal(notice.props.expiryDate, h.rows()[i].passport_expiry_date);
   }
   await h.save();
+  assert.equal(h.writes.length, 0);
+  const dialog = nodes(h.tree).find(n => n.type === h.dialog);
+  assert.equal(dialog.props.message, "لا يمكن حفظ التنفيذ، جواز الراكب منتهى بتاريخ 01/01/2020");
+  dialog.props.onClose(); h.render();
+  nodes(h.tree).find(n => n.type === "date").props.onChange("2035-02-01"); h.render();
+  await h.save();
   assert.equal(h.writes.length, 2);
-  assert.deepEqual(h.writes.map(call => call.executionPatch.passport_expiry_date), ["2020-01-01", "2035-01-01"]);
+  assert.deepEqual(h.writes.map(call => call.executionPatch.passport_expiry_date), ["2035-02-01", "2035-01-01"]);
   assert.ok(h.writes.every(call => call.refresh === false));
 });
 
@@ -125,4 +134,19 @@ test("bulk single-image upload and resumed text drafts retain expiry without req
   date.props.onChange("2035-01-01"); restored.render();
   assert.equal(restored.rows()[0].passport_expiry_date, "2035-01-01");
   assert.equal(expiry.passportExpiryMessage(restored.rows()[0].passport_expiry_date, "2026-11-30"), null);
+});
+
+test("a valid row before an expired row cannot create a partial selected batch", async () => {
+  const h = bulkHarness({ raw: [scanData("P1", "2035-01-01"), { ...scanData("P2"), national_id: "29001010100020" }] });
+  await h.upload([new File(["a"], "a.jpg"), new File(["b"], "b.jpg")]);
+  await h.save(); assert.equal(h.writes.length, 0);
+  assert.match(nodes(h.tree).find(n => n.type === h.dialog).props.message, /01\/01\/2020/);
+});
+test("bulk preserves an authoritative expiry rejection from the existing import/RPC path", async () => {
+  const message = "لا يمكن حفظ التنفيذ، جواز الراكب منتهى بتاريخ 30/11/2026";
+  const h = bulkHarness({ raw: [scanData("P1", "2026-11-30")], saveError: message });
+  await h.upload([new File(["a"], "a.jpg")]); await h.save();
+  assert.equal(h.writes.length, 0);
+  assert.equal(h.rows()[0].error, message);
+  assert.equal(nodes(h.tree).find(n => n.type === h.dialog).props.message, message);
 });

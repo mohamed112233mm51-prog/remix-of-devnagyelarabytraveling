@@ -3,7 +3,7 @@ import { postExecutionFinancials } from "@/lib/executionPosting";
 import { splitExecutionServiceNames } from "./executionImportConfig";
 import { normalizePassportExpiryDate } from "@/lib/passportExpiry";
 
-export type ExecutionImportResult = { insertedIds: string[]; failed: number };
+export type ExecutionImportResult = { insertedIds: string[]; failed: number; errors: string[] };
 
 function normalizeCurrency(value: unknown): "EGP" | "USD" | "LYD" {
   const cur = String(value || "EGP").trim().toUpperCase();
@@ -119,6 +119,7 @@ export async function importExecutionRows(
 
   const entries = Array.from(groups.entries());
   const insertedIds: string[] = [];
+  const errors: string[] = [];
   let failed = 0;
 
   for (let i = 0; i < entries.length; i++) {
@@ -155,13 +156,14 @@ export async function importExecutionRows(
       }
 
       insertedIds.push(executionId);
-    } catch {
+    } catch (error: any) {
       failed++;
+      errors.push(error?.message || "تعذر إنشاء التنفيذ");
       // The RPC rolled back the execution and all its debts together.
     }
     onProgress(i + 1, entries.length);
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
-  return { insertedIds, failed };
+  return { insertedIds, failed, errors };
 }

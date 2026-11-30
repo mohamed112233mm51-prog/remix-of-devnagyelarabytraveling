@@ -77,3 +77,23 @@ test("open drafts refresh inline at Cairo midnight without floating notification
   const saved = noticeHarness({ expiryDate: "2020-01-01" });
   assert.ok(saved.render()); assert.equal(saved.notifications.length, 0);
 });
+
+test("blocking message shares the inline expiry rule and formats the printed date", () => {
+  assert.equal(expiry.passportExpirySaveError("٢٩/٠٢/٢٠٢٤", "2024-03-01"), "لا يمكن حفظ التنفيذ، جواز الراكب منتهى بتاريخ 29/02/2024");
+  for (const date of [null, "", "2026-11-30", "2035-01-01"]) assert.equal(expiry.passportExpirySaveError(date, "2026-11-30"), null);
+  assert.equal(expiry.isPassportExpirySaveError("لا يمكن حفظ التنفيذ، جواز الراكب منتهى بتاريخ 01/01/2020"), true);
+  assert.equal(expiry.isPassportExpirySaveError("offline"), false);
+});
+test("save rejection uses the existing ERP modal with a gold review action and no continue-to-save action", () => {
+  let closed = false;
+  const jsx = (type, props) => ({ type, props });
+  const { PassportExpirySaveDialog } = loadTsModule("src/components/PassportExpirySaveDialog.tsx", { "react/jsx-runtime": { jsx, jsxs: jsx }, "@/components/Modal": { Modal: "erp-modal" } });
+  const tree = PassportExpirySaveDialog({ message: "لا يمكن حفظ التنفيذ، جواز الراكب منتهى بتاريخ 01/01/2020", onClose: () => { closed = true; } });
+  assert.equal(tree.type, "erp-modal"); assert.equal(tree.props.open, true);
+  assert.equal(tree.props.children.props.role, "alert");
+  assert.equal(tree.props.children.props.style.color, "#0f1b3d");
+  assert.equal(tree.props.footer.props.className, "btn btn-gold");
+  assert.equal(tree.props.footer.props.children, "مراجعة بيانات الجواز");
+  tree.props.footer.props.onClick(); assert.equal(closed, true);
+  assert.equal(PassportExpirySaveDialog({ message: null, onClose() {} }).props.open, false);
+});

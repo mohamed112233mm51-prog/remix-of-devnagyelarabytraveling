@@ -8,8 +8,10 @@ import { usePerm } from "@/hooks/usePerm";
 import { refetchLiveTables, useDropdownOptions, useLive, withSelected, type Agent } from "@/lib/db";
 import { importExecutionRows } from "@/lib/dataImport/executionImport";
 import { deriveDobIsoFromEgyptianNationalId } from "@/lib/executionPassengerIdentity";
-import { normalizePassportExpiryDate } from "@/lib/passportExpiry";
+import { normalizePassportExpiryDate, passportExpirySaveError, isPassportExpirySaveError } from "@/lib/passportExpiry";
 import { PassportExpiryNotice } from "@/components/PassportExpiryNotice";
+import { PassportExpirySaveDialog } from "@/components/PassportExpirySaveDialog";
+import { cairoToday } from "@/lib/approvalFines";
 import { DateInput } from "@/components/inputs/DateInput";
 
 const MAX_BATCH_ITEMS = 50;
@@ -260,6 +262,7 @@ export function PassportBulkUploadWorkspaceV4() {
   const [busyMode, setBusyMode] = useState<"" | "single" | "multi" | "pdf" | "save">("");
   const [progress, setProgress] = useState("");
   const [common, setCommon] = useState<CommonFields>(EMPTY_COMMON);
+  const [passportSaveError, setPassportSaveError] = useState<string | null>(null);
 
   const activeAgents = useMemo(() => agents.filter((a) => String(a.status || "نشط") === "نشط"), [agents]);
   const busy = busyMode !== "";
@@ -398,6 +401,11 @@ export function PassportBulkUploadWorkspaceV4() {
     if (!perm.create) return toast.error("ليس لديك صلاحية إنشاء تنفيذات");
     const selected = getRowsSnapshot().filter((r) => r.selected && ["ready", "review", "save_error"].includes(r.state));
     if (!selected.length) return toast.error("اختر مسافرًا جاهزًا واحدًا على الأقل");
+    // Validate the entire selection before the first import: no earlier row
+    // should be saved when another selected passport is already expired.
+    const today = cairoToday();
+    const expiryError = selected.map(row => passportExpirySaveError(row.passport_expiry_date, today)).find(Boolean);
+    if (expiryError) { setPassportSaveError(expiryError); return; }
     if (selected.some((r) => !r.passenger_name.trim())) return toast.error("راجع أسماء المسافرين قبل الحفظ");
     if (selected.some((r) => r.operation_status.trim() === "منفذ")) return toast.error("لا يمكن الحفظ الجماعي بحالة «منفذ» قبل استكمال الخدمات والأسعار");
     if (selected.some((r) => duplicateIds.has(r.id)) && !window.confirm("يوجد رقم جواز أو رقم قومي مكرر. هل تريد الاستمرار؟")) return;
@@ -407,7 +415,7 @@ export function PassportBulkUploadWorkspaceV4() {
       const issue = selected.map(row => passengerDraftError(row, context)).find(Boolean);
       if (issue) return toast.error(issue);
     } catch (error: any) { return toast.error(error?.message || "تعذر التحقق من نوع المسافر"); }
-    setBusyMode("save"); let ok = 0; let fail = 0;
+    setBusyMode("save"); let ok = 0; let fail = 0; let expired = false;
     try {
       for (const r of selected) {
         updateRow(r.id, { state: "saving", error: "" });
@@ -421,10 +429,15 @@ export function PassportBulkUploadWorkspaceV4() {
         };
         const result = await importExecutionRows([payload], () => {});
         if (result.insertedIds.length === 1 && result.failed === 0) { ok++; updateRow(r.id, { state: "saved", selected: false, error: "" }); }
-        else { fail++; updateRow(r.id, { state: "save_error", error: "تعذر إنشاء التنفيذ" }); }
+        else {
+          fail++;
+          const error = result.errors[0] || "تعذر إنشاء التنفيذ";
+          updateRow(r.id, { state: "save_error", error });
+          if (isPassportExpirySaveError(error)) { expired = true; setPassportSaveError(error); break; }
+        }
       }
       if (ok) await refetchLiveTables(["executions"]);
-      if (ok) toast.success(`تم إنشاء ${ok} تنفيذ${fail ? `، وفشل ${fail}` : ""}`); else toast.error("لم يتم إنشاء أي تنفيذ");
+      if (ok) toast.success(`تم إنشاء ${ok} تنفيذ${fail ? `، وفشل ${fail}` : ""}`); else if (!expired) toast.error("لم يتم إنشاء أي تنفيذ");
     } finally { setBusyMode(""); }
 
     } finally { classificationSaveRef.current = false; }
@@ -434,6 +447,7 @@ export function PassportBulkUploadWorkspaceV4() {
   const opts = (values: readonly string[], current: string) => withSelected(values, current).map((v) => <option key={v} value={v}>{v}</option>);
 
   return <div dir="rtl" style={{ display: "grid", gap: 14 }}>
+    <PassportExpirySaveDialog message={passportSaveError} onClose={() => setPassportSaveError(null)} />
     <input ref={oneInput} hidden type="file" accept="image/*" onChange={(e) => { const f = e.currentTarget.files?.[0]; if (f) void addSingleImage(f); }} />
     <input ref={multiInput} hidden type="file" accept="image/*" multiple onChange={(e) => void addManyImages(e.currentTarget.files)} />
     <input ref={pdfInput} hidden type="file" accept="application/pdf,.pdf" onChange={(e) => { const f = e.currentTarget.files?.[0]; if (f) void addPdf(f); }} />

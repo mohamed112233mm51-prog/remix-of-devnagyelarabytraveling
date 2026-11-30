@@ -29,7 +29,8 @@ import { SearchableSelect } from "@/components/inputs/SearchableSelect";
 import { NumberInput } from "@/components/inputs/NumberInput";
 import { DateInput } from "@/components/inputs/DateInput";
 import { PassportExpiryNotice } from "@/components/PassportExpiryNotice";
-import { normalizePassportExpiryDate } from "@/lib/passportExpiry";
+import { PassportExpirySaveDialog } from "@/components/PassportExpirySaveDialog";
+import { normalizePassportExpiryDate, passportExpirySaveError, isPassportExpirySaveError } from "@/lib/passportExpiry";
 import { currencyShortLabel } from "@/lib/pricingMatch";
 import { useExecutionServicePricing, executionServicesForSave, type ExecutionServiceDraft } from "@/hooks/useExecutionServicePricing";
 import { useAuth } from "@/hooks/useAuth";
@@ -582,6 +583,7 @@ function ExecutionForm({
     submission_id: editing?.submission_id || null as string | null,
   });
   const [passengerWarning, setPassengerWarning] = useState("");
+  const [passportSaveError, setPassportSaveError] = useState<string | null>(null);
   const dobSource = form.dob_source ?? (form.dob ? "manual" : "auto");
   const nationalDob = deriveDobIsoFromEgyptianNationalId(form.national_id);
   const dobMismatch = dobSource === "manual" && !!form.dob && !!nationalDob && parseDisplayDate(form.dob) !== nationalDob;
@@ -763,6 +765,8 @@ function ExecutionForm({
 
   const saveLock = useRef(false);
   const save = async (skipDupCheck = false) => {
+    const expiryError = passportExpirySaveError(form.passport_expiry_date, cairoToday());
+    if (expiryError) { setPassportSaveError(expiryError); return; }
     if (pricing.pending) { toast.error("انتظر اكتمال تحديث أسعار الخدمات"); return; }
     if (saveLock.current) return;
     saveLock.current = true;
@@ -859,7 +863,8 @@ function ExecutionForm({
       clearServices();
       onDone();
     } catch (e: any) {
-      toast.error(e?.message || "حدث خطأ أثناء الحفظ");
+      if (isPassportExpirySaveError(e?.message)) setPassportSaveError(e.message);
+      else toast.error(e?.message || "حدث خطأ أثناء الحفظ");
     } finally {
       setSaving(false);
     }
@@ -870,6 +875,7 @@ function ExecutionForm({
 
   return (
     <div className="card" style={{ padding: 20 }}>
+      <PassportExpirySaveDialog message={passportSaveError} onClose={() => setPassportSaveError(null)} />
       <h3 style={{ marginTop: 0 }}>{editing?.id ? "تعديل التنفيذ" : "تنفيذ جديد"}</h3>
 
       <div className="form-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
