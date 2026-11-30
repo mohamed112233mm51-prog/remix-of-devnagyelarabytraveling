@@ -7,7 +7,9 @@ DO $migration$
 DECLARE
   v_function regprocedure := to_regprocedure('public.replace_execution_financials_atomic(uuid,text,uuid,date,jsonb)');
   v_definition text;
-  v_marker text := E'  IF v_action<>''delete'' THEN\n';
+  -- Match the verified statement, excluding its line ending: PostgreSQL keeps
+  -- CRLF/LF in function bodies exactly as originally submitted to SQL Editor.
+  v_marker text := '  IF v_action<>''delete'' THEN';
   v_guard text := $guard$
     -- reject_expired_execution_passport
     IF NULLIF(v_candidate->>'passport_expiry_date','')::date

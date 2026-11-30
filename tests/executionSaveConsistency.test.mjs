@@ -686,3 +686,65 @@ test("passport guard preserves the original function security and grants", async
   assert.ok(fn.proconfig.some(x => x.includes("search_path=public")));
   assert.match(fn.proacl, /authenticated=X/);
 });
+
+test("the original migration reproduces production's CRLF validation-boundary failure without writes", async () => {
+  const migration = read("supabase/migrations/20261130002836_reject_expired_execution_passports.sql");
+  const original = migration.replace(
+    "v_marker text := '  IF v_action<>''delete'' THEN';",
+    "v_marker text := E'  IF v_action<>''delete'' THEN\\n';",
+  );
+  const installed = (await db.query("SELECT pg_get_functiondef('public.replace_execution_financials_atomic(uuid,text,uuid,date,jsonb)'::regprocedure) AS definition")).rows[0].definition;
+  try {
+    await db.exec(read("supabase/migrations/20261018020243_execution_save_financial_atomic.sql").split("\nREVOKE ALL ON FUNCTION")[0].replace(/\r?\n/g, "\r\n"));
+    await db.exec(read("supabase/migrations/20261129225317_execution_passport_expiry.sql"));
+    const before = await digest();
+    await assert.rejects(db.exec(original), /Execution save differs/);
+    await db.exec("ROLLBACK");
+    assert.deepEqual(await digest(), before);
+  } finally { await db.exec(installed); }
+});
+
+test("the corrected migration supports LF and production CRLF, preserves all other function code and remains repeatable", async () => {
+  const migration = read("supabase/migrations/20261130002836_reject_expired_execution_passports.sql");
+  const guard = migration.split("v_guard text := $guard$")[1].split("$guard$;")[0];
+  const marker = "  IF v_action<>'delete' THEN";
+  const definition = async () => (await db.query("SELECT pg_get_functiondef('public.replace_execution_financials_atomic(uuid,text,uuid,date,jsonb)'::regprocedure) AS definition")).rows[0].definition;
+  const metadata = async () => (await db.query("SELECT prosecdef,proacl::text,proconfig FROM pg_proc WHERE oid='public.replace_execution_financials_atomic(uuid,text,uuid,date,jsonb)'::regprocedure")).rows[0];
+  const installed = await definition();
+  try {
+    for (const lineEnding of ["\n", "\r\n"]) {
+      await db.exec(read("supabase/migrations/20261018020243_execution_save_financial_atomic.sql").split("\nREVOKE ALL ON FUNCTION")[0].replace(/\r?\n/g, lineEnding));
+      await db.exec(read("supabase/migrations/20261129225317_execution_passport_expiry.sql"));
+      const before = await definition(), security = await metadata(), data = await digest();
+      assert.ok(before.includes(marker + lineEnding));
+      await db.exec(migration);
+      const after = await definition();
+      assert.equal(after, before.replace(marker, marker + guard));
+      assert.deepEqual(await metadata(), security);
+      assert.deepEqual(await digest(), data);
+      await db.exec(migration); assert.equal(await definition(), after);
+      await assert.rejects(create({ passport_expiry_date: "2020-01-01" }), /منتهى بتاريخ 01\/01\/2020/);
+      assert.deepEqual(await digest(), data);
+      const ex = await create({ passport_expiry_date: "2035-01-01" });
+      assert.equal(ex.passport_expiry_date, "2035-01-01");
+      await remove();
+      await db.exec("TRUNCATE " + tables.join(","));
+    }
+  } finally { await db.exec(installed); }
+});
+
+test("the corrected migration still refuses an ambiguous save boundary and leaves the function intact", async () => {
+  const installed = (await db.query("SELECT pg_get_functiondef('public.replace_execution_financials_atomic(uuid,text,uuid,date,jsonb)'::regprocedure) AS definition")).rows[0].definition;
+  try {
+    await db.exec(read("supabase/migrations/20261018020243_execution_save_financial_atomic.sql").split("\nREVOKE ALL ON FUNCTION")[0]);
+    await db.exec(read("supabase/migrations/20261129225317_execution_passport_expiry.sql"));
+    const before = (await db.query("SELECT pg_get_functiondef('public.replace_execution_financials_atomic(uuid,text,uuid,date,jsonb)'::regprocedure) AS definition")).rows[0].definition;
+    const ambiguous = before.replace("  IF v_action<>'delete' THEN", "  IF v_action<>'delete' THEN\n  IF v_action<>'delete' THEN\n  END IF;");
+    await db.exec(ambiguous);
+    const data = await digest();
+    await assert.rejects(db.exec(read("supabase/migrations/20261130002836_reject_expired_execution_passports.sql")), /Execution save differs/);
+    await db.exec("ROLLBACK");
+    assert.equal((await db.query("SELECT pg_get_functiondef('public.replace_execution_financials_atomic(uuid,text,uuid,date,jsonb)'::regprocedure) AS definition")).rows[0].definition, ambiguous);
+    assert.deepEqual(await digest(), data);
+  } finally { await db.exec(installed); }
+});
