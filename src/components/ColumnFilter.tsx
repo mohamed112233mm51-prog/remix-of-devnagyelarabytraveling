@@ -126,6 +126,7 @@ type Props = {
   state?: ColumnFilterState;
   onChange: (s: ColumnFilterState) => void;
   options?: string[];
+  renderBody?: (state: ColumnFilterState, onChange: Props["onChange"]) => ReactNode;
 };
 
 class ColumnFilterBoundary extends Component<{ label: string; children: ReactNode }, { error: Error | null }> {
@@ -144,25 +145,11 @@ export function ColumnFilter(props: Props) {
   return <ColumnFilterBoundary label={props.label}><ColumnFilterInner {...props} /></ColumnFilterBoundary>;
 }
 
-function ColumnFilterInner({ label, state, onChange, options }: Props) {
+function ColumnFilterInner({ label, state, onChange, options, renderBody }: Props) {
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const safeState = sanitizeColumnFilterState(state);
-  const safeOptions = (() => {
-    const source = [
-      ...(Array.isArray(options) ? options : []),
-      ...(safeState.type === "multiSelect" ? safeState.selected : []),
-    ];
-    const seen = new Set<string>();
-    return source
-      .map(normalizeMultiSelectValue)
-      .filter((option) => {
-        if (!option || seen.has(option)) return false;
-        seen.add(option);
-        return true;
-      });
-  })();
   const active = isFilterActive(safeState);
 
   useEffect(() => {
@@ -198,6 +185,7 @@ function ColumnFilterInner({ label, state, onChange, options }: Props) {
         type="button"
         onClick={(event) => { event.stopPropagation(); setOpen((value) => !value); }}
         title={`فلتر: ${label}`}
+        aria-expanded={open}
         style={{
           display: "inline-flex", alignItems: "center", justifyContent: "center",
           width: 20, height: 20, marginInlineStart: 4, border: "none",
@@ -219,7 +207,7 @@ function ColumnFilterInner({ label, state, onChange, options }: Props) {
           }}
         >
           <div style={{ fontWeight: 700, marginBottom: 8, color: "var(--text, #111)" }}>{label}</div>
-          <FilterBody state={safeState} onChange={onChange} options={safeOptions} />
+          {renderBody ? renderBody(safeState, onChange) : <ColumnFilterBody state={safeState} onChange={onChange} options={options} />}
           <div style={{ display: "flex", justifyContent: "space-between", gap: 6, marginTop: 10 }}>
             <button
               type="button"
@@ -246,7 +234,7 @@ function resetFilter(s: ColumnFilterState): ColumnFilterState {
   return emptyNumeric();
 }
 
-function FilterBody({ state, onChange, options }: { state: ColumnFilterState; onChange: (s: ColumnFilterState) => void; options?: string[] }) {
+export function ColumnFilterBody({ state, onChange, options }: { state: ColumnFilterState; onChange: (s: ColumnFilterState) => void; options?: string[] }) {
   const inputStyle: CSSProperties = {
     width: "100%",
     padding: "4px 6px",
@@ -271,7 +259,14 @@ function FilterBody({ state, onChange, options }: { state: ColumnFilterState; on
     );
   }
   if (state.type === "multiSelect") {
-    const opts = options || [];
+    const seen = new Set<string>();
+    const opts = [...(Array.isArray(options) ? options : []), ...state.selected]
+      .map(normalizeMultiSelectValue)
+      .filter((option) => {
+        if (!option || seen.has(option)) return false;
+        seen.add(option);
+        return true;
+      });
     const toggle = (value: string) => {
       const normalized = normalizeMultiSelectValue(value);
       const selected = new Set(state.selected.map(normalizeMultiSelectValue));

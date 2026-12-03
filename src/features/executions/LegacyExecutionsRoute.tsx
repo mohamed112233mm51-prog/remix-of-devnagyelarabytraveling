@@ -13,7 +13,10 @@ import {
 import { postExecutionFinancials, deleteExecutionWithFinancials } from "@/lib/executionPosting";
 import { usePerm } from "@/hooks/usePerm";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import { usePagination } from "@/hooks/usePagination";
+import { PaginationControls } from "@/hooks/usePagination";
+import { useExecutionFacet, useExecutionListData } from "@/hooks/useExecutionListData";
+import { EXECUTION_LIST_QUERY_KEY, executionListFilters, readExecutionExport, type ExecutionListFacet } from "@/lib/executionList";
+import { useQueryClient } from "@tanstack/react-query";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { Modal } from "@/components/Modal";
 import { confirmDialog } from "@/lib/confirm";
@@ -57,7 +60,7 @@ const SERVICE_KINDS = ["موافقة أمنية", "تذكرة طيران", "اس
 
 function ExecutionsPage() {
   const perm = usePerm("executions");
-  const { rows: executions } = useCompleteFinancialTable<Execution>("executions");
+  const queryClient = useQueryClient();
   const { rows: agents } = useLive<Agent>("agents");
   const { rows: companies } = useLive<IssuingCompany>("issuing_companies");
   const { rows: merchants } = useLive<Merchant>("merchants");
@@ -86,38 +89,6 @@ function ExecutionsPage() {
       });
   }, []);
 
-  // Auto-create approval-expiry fines (agent debit + company credit) for "موافقة أمنية" only.
-  useEffect(() => {
-    if (!Array.isArray(executions) || executions.length === 0) return;
-    const sample = executions.find((e) => (e as any).approval_validity_enabled && (e as any).issue_date);
-    if (sample) {
-      const issue = (sample as any).issue_date as string;
-      const expiry = computeApprovalExpiry(issue, validityDays);
-      const today = cairoToday();
-      // eslint-disable-next-line no-console
-      console.info("[approvalValidity:execution]", {
-        today,
-        issue_date: issue,
-        validityDays,
-        expiry,
-        status: expiry ? (today > expiry ? "منتهية" : "جارية") : null,
-      });
-    }
-    void ensureApprovalFines(
-      "execution",
-      executions.map((e) => ({
-        id: String(e.id),
-        agent_id: e.agent_id,
-        approval_company_id: (e as any).approval_company_id ?? null,
-        issue_date: (e as any).issue_date ?? null,
-        approval_validity_enabled: !!(e as any).approval_validity_enabled,
-        services: (e as any).services,
-      })),
-      validityDays,
-      fineAmount,
-    );
-  }, [executions, fineAmount, validityDays]);
-
   // Pure date compare in Africa/Cairo. today <= expiry → جارية, today > expiry → منتهية.
   const computeValidity = (e: Execution): { expiry: string; expired: boolean } | null => {
     if (!(e as any).approval_validity_enabled) return null;
@@ -125,10 +96,6 @@ function ExecutionsPage() {
     if (!expiry) return null;
     const today = cairoToday();
     return { expiry, expired: today > expiry };
-  };
-
-  const validityStatusOf = (e: Execution): string => {
-    const r = computeValidity(e); return r ? (r.expired ? "منتهية" : "جارية") : "";
   };
 
   // Prefill from a submission (if user clicked "تحويل التقديم إلى تنفيذ").
@@ -186,22 +153,23 @@ function ExecutionsPage() {
 
   }, []);
 
-  // Open existing execution by id (when coming from submission already converted)
+  // This may target a row from another page or from the archive.
   useEffect(() => {
-    try {
-      const openId = typeof window !== "undefined" ? sessionStorage.getItem("executions:openId") : null;
-      const safeExecutions = Array.isArray(executions) ? executions : [];
-      if (openId && safeExecutions.length) {
-        const found = safeExecutions.find((e) => e.id === openId);
-        if (found) {
-          sessionStorage.removeItem("executions:openId");
-          setEditing(found);
-          setTab("add");
-        }
-      }
-    } catch {}
-  }, [executions]);
-
+    const openId = sessionStorage.getItem("executions:openId");
+    if (!openId || !perm.view) return;
+    const controller = new AbortController();
+    void supabase.from("executions").select("*").eq("id", openId)
+      .abortSignal(controller.signal).maybeSingle().then(({ data, error }) => {
+        if (controller.signal.aborted) return;
+        if (error) { toast.error("تعذر فتح التنفيذ المطلوب"); return; }
+        if (sessionStorage.getItem("executions:openId") !== openId) return;
+        sessionStorage.removeItem("executions:openId");
+        if (!data) { toast.error("التنفيذ المطلوب غير متاح"); return; }
+        setEditing(data as unknown as Execution);
+        setTab("add");
+      });
+    return () => controller.abort();
+  }, [perm.view]);
 
   const svcText = (e: Execution, side: "company" | "agent") => {
     const svcs = Array.isArray(e.services) ? e.services : [];
@@ -214,10 +182,10 @@ function ExecutionsPage() {
 
 
   // Column definitions
-  const EXECUTION_COLUMNS: (ColumnDef & {
-    filter?: "text" | "date" | "multi";
-    accessor: (e: Execution) => string;
-  })[] = [
+  const EXECUTION_COLUMNS: (ColumnDef & { accessor: (e: Execution) => string } & (
+    | { filter: "multi"; key: ExecutionListFacet | "validity" }
+    | { filter?: "text" | "date" }
+  ))[] = [
     { key: "name", label: "الاسم", filter: "text", accessor: (e) => e.passenger_name || "" },
     { key: "nid", label: "الرقم القومي", filter: "text", accessor: (e) => e.national_id || "" },
     { key: "dob", label: "تاريخ الميلاد", filter: "date", accessor: (e) => e.dob || "" },
@@ -248,61 +216,34 @@ function ExecutionsPage() {
     return o;
   };
   const [filters, setFilters] = useState<Record<string, CF.ColumnFilterState>>(() => CF.sanitizeFilterMap(undefined, initialFilters()));
-  const setF = (k: string, s: CF.ColumnFilterState) => setFilters((p) => CF.sanitizeFilterMap({ ...p, [k]: s }, initialFilters()));
-  const resetAll = () => setFilters(initialFilters());
-  const safeFilters = CF.sanitizeFilterMap(filters, initialFilters());
+  const setF = (k: string, s: CF.ColumnFilterState) => {
+    setRequestedPage(0);
+    setFilters((p) => CF.sanitizeFilterMap({ ...p, [k]: s }, initialFilters()));
+  };
+  const resetAll = () => { setRequestedPage(0); setFilters(initialFilters()); };
+  const safeFilters = filters;
   const anyActive = Object.values(safeFilters).some(CF.isFilterActive);
 
   const [visible, setVisible] = usePersistentColumnVisibility("executions", EXECUTION_COLUMNS);
   const visibleColumns = EXECUTION_COLUMNS.filter((c) => visible[c.key] !== false);
 
-  // أرشفة تنظيمية فقط (لا تؤثر على التقارير/الداشبورد/الحركات المالية):
-  // التنفيذات التي تاريخ مغادرتها قبل أول يوم في الشهر الحالي (توقيت القاهرة) تُعتبر مؤرشفة.
-  const cairoTodayISO = cairoToday();
-  const currentMonthStart = `${cairoTodayISO.slice(0, 7)}-01`;
+  const todayISO = cairoToday();
   const [archiveMode, setArchiveMode] = useState(false);
-  const [archiveMonth, setArchiveMonth] = useState<string>("");
-  const travelISO = (e: Execution) => {
-    const raw = String((e as any).travel_date || "").trim();
-    if (!raw) return "";
-    return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : (parseDisplayDate(raw) || "");
+  const [archiveMonth, setArchiveMonth] = useState("");
+  const [requestedPage, setRequestedPage] = useState(0);
+  const [pageSize, setPageSize] = useState(50);
+  const debouncedFilters = useDebouncedValue(filters, 250);
+  const settlingFilters = filters !== debouncedFilters;
+  const scope = {
+    today: todayISO, archive: archiveMode, month: archiveMonth,
+    filters: executionListFilters(debouncedFilters), validityDays,
   };
-  const isArchived = (e: Execution) => {
-    const iso = travelISO(e);
-    return Boolean(iso) && iso < currentMonthStart;
-  };
-  const archivedRows = useMemo(() => executions.filter(isArchived), [executions, currentMonthStart]);
-  const archiveMonthOptions = useMemo(
-    () => Array.from(new Set(archivedRows.map((e) => travelISO(e).slice(0, 7)).filter(Boolean))).sort().reverse(),
-    [archivedRows],
-  );
-  const scopedExecutions = useMemo(() => {
-    if (!archiveMode) return executions.filter((e) => !isArchived(e));
-    return archiveMonth ? archivedRows.filter((e) => travelISO(e).slice(0, 7) === archiveMonth) : archivedRows;
-  }, [executions, archivedRows, archiveMode, archiveMonth, currentMonthStart]);
-
-  const filtered = useMemo(() => scopedExecutions.filter((e) => {
-    for (const c of EXECUTION_COLUMNS) {
-      const fs = safeFilters[c.key];
-      if (!CF.isFilterActive(fs)) continue;
-      const v = c.key === "validity" ? validityStatusOf(e) : c.accessor(e);
-      if (c.filter === "date" && !CF.matchDateRange(v, fs)) return false;
-      if (c.filter === "multi" && !CF.matchMultiSelect(v, fs)) return false;
-      if (c.filter === "text" && !CF.matchText(v, fs)) return false;
-    }
-    return true;
-  }), [scopedExecutions, agents, companies, safeFilters, validityDays]);
-
-  const optionsFor = (key: string) => {
-    if (key === "validity") return ["جارية", "منتهية"];
-    const col = EXECUTION_COLUMNS.find((c) => c.key === key);
-    if (!col) return [];
-    const set = new Set<string>();
-    executions.forEach((e) => { const v = col.accessor(e); if (v) set.add(v); });
-    return Array.from(set).sort();
-  };
-
-  const { pageRows, Controls, page, pageSize } = usePagination(filtered, 50);
+  const { meta, result } = useExecutionListData(scope, requestedPage, pageSize, tab === "list", settlingFilters);
+  const page = result.data?.page ?? requestedPage;
+  const pageRows = settlingFilters ? [] : result.data?.rows ?? [];
+  const total = result.data?.total ?? 0;
+  const archiveMonthOptions = [...(meta.data?.months ?? [])].sort().reverse();
+  const refreshReadModel = () => void queryClient.invalidateQueries({ queryKey: EXECUTION_LIST_QUERY_KEY });
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const onDelete = async (row: Execution) => {
@@ -315,43 +256,29 @@ function ExecutionsPage() {
     if (!ok) return;
     try {
       await deleteExecutionWithFinancials(row.id, row);
+      refreshReadModel();
       toast.success("تم الحذف وإلغاء الحركات المالية");
     } catch (e: any) {
       toast.error(e?.message || "حدث خطأ");
     }
   };
 
-  const totalCount = executions.length;
-  const doneCount = executions.filter((e) => e.operation_status === "منفذ").length;
-  const pendingCount = executions.filter((e) => e.operation_status === "قيد التنفيذ").length;
-  // "تنفيذ اليوم" = السجلات التي تاريخ مغادرتها (travel_date) يساوي اليوم بتوقيت القاهرة،
-  // باستثناء الملغية فقط. لا يعتمد على تاريخ الإنشاء/التقديم/الإصدار أو الحالة.
-  const todayISO = cairoToday();
-  const CANCELLED_STATUSES = new Set(["ملغي", "ملغية", "ملغى", "محذوف"]);
-  const isTodayDeparture = (e: Execution) => {
-    const raw = String((e as any).travel_date || "").trim();
-    if (!raw) return false;
-    // dعم ISO (YYYY-MM-DD[...]) و DD/MM/YYYY
-    const iso = /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : (parseDisplayDate(raw) || "");
-    if (iso !== todayISO) return false;
-    return !CANCELLED_STATUSES.has(String(e.operation_status || "").trim());
-  };
-  const todayCount = executions.filter(isTodayDeparture).length;
-
   const applyTodayFilter = () => {
     const base = initialFilters();
     base["travel_date"] = { type: "dateRange", from: todayISO, to: todayISO } as CF.ColumnFilterState;
+    setRequestedPage(0);
     setFilters(base);
     setTab("list");
   };
 
-  const buildExportData = () => {
+  const buildExportData = async () => {
+    const exportRows = await readExecutionExport(supabase, scope);
     const cols = [{ header: "م", key: "n" }, ...visibleColumns.map((c) => ({ header: c.label, key: c.key }))];
     return {
       title: "كشف التنفيذ",
       fileName: "كشف-التنفيذ",
       columns: cols,
-      rows: filtered.map((e, i) => {
+      rows: exportRows.map((e, i) => {
         const row: Record<string, string | number> = { n: i + 1 };
         for (const c of visibleColumns) {
           if (c.key === "dob") row[c.key] = toDisplayDate(e.dob) || "";
@@ -389,48 +316,52 @@ function ExecutionsPage() {
 
       {/* KPI strip */}
       <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))" }}>
-        <KpiCard icon="📋" label="إجمالي التنفيذ" value={totalCount} tone="navy" />
-        <KpiCard icon="✅" label="منفذ" value={doneCount} tone="emerald" />
-        <KpiCard icon="⏳" label="قيد التنفيذ" value={pendingCount} tone="sky" />
-        <KpiCard icon="📅" label="تنفيذ اليوم" value={todayCount} tone="amber" onClick={applyTodayFilter} />
+        <KpiCard icon="📋" label="إجمالي التنفيذ" value={meta.data?.total ?? "—"} tone="navy" />
+        <KpiCard icon="✅" label="منفذ" value={meta.data?.done ?? "—"} tone="emerald" />
+        <KpiCard icon="⏳" label="قيد التنفيذ" value={meta.data?.pending ?? "—"} tone="sky" />
+        <KpiCard icon="📅" label="تنفيذ اليوم" value={meta.data?.today ?? "—"} tone="amber" onClick={applyTodayFilter} />
       </div>
 
+
+      {fineAmount > 0 && <ExistingExecutionFines validityDays={validityDays} fineAmount={fineAmount} />}
 
       {tab === "list" ? (
         <>
           <div className="card" style={{ padding: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", justifyContent: "space-between" }}>
             <span style={{ fontSize: 12, color: "#64748b" }}>
-              {filtered.length.toLocaleString("ar")} سجل — {archiveMode ? "الأرشيف" : "الشهر الحالي والقادم"}
+              {result.data && !settlingFilters ? total.toLocaleString("ar") : "—"} سجل — {archiveMode ? "الأرشيف" : "الشهر الحالي والقادم"}
             </span>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               <button
                 type="button"
                 className="action-btn"
-                onClick={() => { setArchiveMode((v) => !v); setArchiveMonth(""); }}
+                onClick={() => { setArchiveMode((v) => !v); setArchiveMonth(""); setRequestedPage(0); }}
               >
-                {archiveMode ? "عرض الحالي" : `الأرشيف (${archivedRows.length.toLocaleString("ar")})`}
+                {archiveMode ? "عرض الحالي" : `الأرشيف (${meta.data?.archived.toLocaleString("ar") ?? "—"})`}
               </button>
               {archiveMode && (
-                <select value={archiveMonth} onChange={(e) => setArchiveMonth(e.target.value)} style={{ height: 34, borderRadius: 8 }}>
+                <select value={archiveMonth} onChange={(e) => { setArchiveMonth(e.target.value); setRequestedPage(0); }} style={{ height: 34, borderRadius: 8 }}>
                   <option value="">كل الأرشيف</option>
                   {archiveMonthOptions.map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
               )}
               {anyActive && <button type="button" className="action-btn" onClick={resetAll}>مسح جميع الفلاتر</button>}
               <ColumnVisibility columns={EXECUTION_COLUMNS} visible={visible} onChange={setVisible} />
-              <ExportButton disabled={filtered.length === 0} getData={() => buildExportData()} whatsapp={{ phone: null }} />
+              <ExportButton disabled={!result.data || settlingFilters || result.isError || total === 0} getData={() => buildExportData()} whatsapp={{ phone: null }} />
             </div>
           </div>
 
 
+          {meta.isError && <div role="alert">تعذر تحميل معلومات الأرشيف. <button type="button" onClick={() => void meta.refetch()}>إعادة المحاولة</button></div>}
           <div className="card" style={{ padding: 0, overflow: "hidden" }}>
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1300, fontSize: 13 }}>
                 <thead>
                   <tr style={{ background: "#f8fafc" }}>
                     <th style={thStyle}>م</th>
-                    {visibleColumns.map((c) => (
-                      <th key={c.key} style={thStyle}>
+                    {visibleColumns.map((c) => {
+                      const facet = c.filter === "multi" && c.key !== "validity" ? c.key : undefined;
+                      return <th key={c.key} style={thStyle}>
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
                           <span>{c.label}</span>
                           {c.filter && (
@@ -438,17 +369,24 @@ function ExecutionsPage() {
                               label={c.label}
                               state={safeFilters[c.key]}
                               onChange={(s) => setF(c.key, s)}
-                              options={c.filter === "multi" ? optionsFor(c.key) : undefined}
+                              options={c.key === "validity" ? ["جارية", "منتهية"] : undefined}
+                              renderBody={facet ? (state, onChange) =>
+                                <ExecutionFacetBody today={todayISO} facet={facet} state={state} onChange={onChange} />
+                              : undefined}
                             />
                           )}
                         </span>
-                      </th>
-                    ))}
+                      </th>;
+                    })}
                     <th style={thStyle}>إجراءات</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {pageRows.length === 0 ? (
+                  {!settlingFilters && result.isError ? (
+                    <tr><td colSpan={visibleColumns.length + 2} role="alert">{result.error.message} <button type="button" onClick={() => void result.refetch()}>إعادة المحاولة</button></td></tr>
+                  ) : settlingFilters || result.isPending ? (
+                    <tr><td colSpan={visibleColumns.length + 2} role="status">جارٍ تحميل التنفيذات…</td></tr>
+                  ) : pageRows.length === 0 ? (
                     <tr><td colSpan={visibleColumns.length + 2} style={{ padding: 40, textAlign: "center", color: "#64748b" }}>لا توجد عمليات تنفيذ</td></tr>
                   ) : pageRows.map((e, i) => {
                     const ageBg = paxAgeBg(e.dob, e.created_at);
@@ -484,7 +422,10 @@ function ExecutionsPage() {
                 </tbody>
               </table>
             </div>
-            <Controls />
+            {result.data && !settlingFilters && !result.isError && (
+              <PaginationControls page={page} pageSize={pageSize} total={total} setPage={setRequestedPage}
+                setPageSize={(size) => { setPageSize(size); setRequestedPage(0); }} />
+            )}
           </div>
         </>
       ) : (
@@ -502,11 +443,44 @@ function ExecutionsPage() {
           airlines={AIRLINES}
           serviceKinds={SERVICE_KIND_OPTS.length ? SERVICE_KIND_OPTS : [...SERVICE_KINDS]}
           passengerTypes={PASSENGER_TYPES}
-          onDone={() => { setTab("list"); setEditing(null); }}
+          onDone={() => { refreshReadModel(); setTab("list"); setEditing(null); }}
         />
       )}
     </div>
   );
+}
+
+function ExecutionFacetBody({ today, facet, state, onChange }: {
+  today: string;
+  facet: ExecutionListFacet;
+  state: CF.ColumnFilterState;
+  onChange: (state: CF.ColumnFilterState) => void;
+}) {
+  const options = useExecutionFacet(today, facet);
+  return (
+    <>
+      {options.isPending && <div role="status">جارٍ تحميل اختيارات الفلتر…</div>}
+      {options.isError && <div role="alert">تعذر تحميل اختيارات الفلتر. <button type="button" onClick={() => void options.refetch()}>إعادة المحاولة</button></div>}
+      {(options.data || (state.type === "multiSelect" && state.selected.length > 0)) &&
+        <CF.ColumnFilterBody state={state} onChange={onChange} options={options.data} />}
+    </>
+  );
+}
+
+// Compatibility for installations that explicitly still enable this old rule.
+// It is not part of the list read model and never mounts when fines are disabled.
+function ExistingExecutionFines({ validityDays, fineAmount }: { validityDays: number; fineAmount: number }) {
+  const { rows } = useCompleteFinancialTable<Execution>("executions");
+  useEffect(() => {
+    if (!rows.length) return;
+    void ensureApprovalFines("execution", rows.map((e) => ({
+      id: e.id, agent_id: e.agent_id, approval_company_id: e.approval_company_id,
+      issue_date: (e as any).issue_date ?? null,
+      approval_validity_enabled: Boolean((e as any).approval_validity_enabled),
+      services: e.services,
+    })), validityDays, fineAmount);
+  }, [rows, validityDays, fineAmount]);
+  return null;
 }
 
 function KpiCard({ icon, label, value, tone, onClick }: { icon: string; label: string; value: number | string; tone: "navy" | "emerald" | "sky" | "rose" | "amber"; onClick?: () => void }) {

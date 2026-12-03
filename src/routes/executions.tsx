@@ -1,15 +1,14 @@
-import { useCompleteFinancialTable } from "@/hooks/useCompleteFinancialTables";
+import { useExecutionReadInvalidation, useExecutionSummary } from "@/hooks/useExecutionListData";
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import { SummaryPeriodFilter } from "@/components/SummaryPeriodFilter";
 import { PassportScanner, type PassportScanData } from "@/components/PassportScanner";
 import { normalizePassportExpiryDate } from "@/lib/passportExpiry";
 import { ExecutionTripReconciliation } from "@/components/ExecutionTripReconciliation";
 import { cairoToday } from "@/lib/approvalFines";
-import { parseDisplayDate } from "@/lib/dateFormat";
-import { refetchLiveTables, useLive, type Execution } from "@/lib/db";
-import { isDateInSummaryPeriod, type SummaryPeriod } from "@/lib/summaryPeriod";
+import { refetchLiveTables } from "@/lib/db";
+import type { SummaryPeriod } from "@/lib/summaryPeriod";
 import { Route as LegacyExecutionsRoute } from "@/features/executions/LegacyExecutionsRoute";
 
 const LegacyExecutionsComponent = (LegacyExecutionsRoute as any).options.component as ComponentType;
@@ -19,6 +18,7 @@ export const Route = createFileRoute("/executions")({
 });
 
 function ExecutionsRouteWithPeriod() {
+  useExecutionReadInvalidation();
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const [originalKpiStrip, setOriginalKpiStrip] = useState<HTMLElement | null>(null);
   const [legacyMountKey, setLegacyMountKey] = useState(0);
@@ -31,7 +31,7 @@ function ExecutionsRouteWithPeriod() {
     const refreshFilterSources = async () => {
       if (disposed) return;
       try {
-        await refetchLiveTables(["agents", "issuing_companies", "executions"]);
+        await refetchLiveTables(["agents", "issuing_companies"]);
       } catch {
         // احتفظ بآخر نسخة سليمة لو فشل التحديث المؤقت.
       }
@@ -207,33 +207,8 @@ function ExecutionSummaryCards({
   onTodayClick: () => void;
   onPassportExtracted: (data: PassportScanData) => void;
 }) {
-  const { rows: executions } = useCompleteFinancialTable<Execution>("executions");
   const [summaryPeriod, setSummaryPeriod] = useState<SummaryPeriod>("month");
-  const todayISO = cairoToday();
-
-  const summaryExecutions = useMemo(
-    () => executions.filter((execution) => {
-      const isExecuted = String(execution.operation_status || "").trim() === "منفذ";
-      const accountingDate = isExecuted
-        ? ((execution as any).financial_posting_date || execution.created_at || null)
-        : (execution.created_at || null);
-      return isDateInSummaryPeriod(accountingDate, summaryPeriod, todayISO);
-    }),
-    [executions, summaryPeriod, todayISO],
-  );
-
-  const totalCount = summaryExecutions.length;
-  const doneCount = summaryExecutions.filter((execution) => execution.operation_status === "منفذ").length;
-  const pendingCount = summaryExecutions.filter((execution) => execution.operation_status === "قيد التنفيذ").length;
-
-  const cancelledStatuses = new Set(["ملغي", "ملغية", "ملغى", "محذوف"]);
-  const todayCount = executions.filter((execution) => {
-    const raw = String((execution as any).travel_date || "").trim();
-    if (!raw) return false;
-    const iso = /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : (parseDisplayDate(raw) || "");
-    if (iso !== todayISO) return false;
-    return !cancelledStatuses.has(String(execution.operation_status || "").trim());
-  }).length;
+  const summary = useExecutionSummary(cairoToday(), summaryPeriod);
 
   return (
     <div style={{ display: "grid", gap: 10, marginBottom: 0 }}>
@@ -245,11 +220,12 @@ function ExecutionSummaryCards({
         </div>
       </div>
       <SummaryPeriodFilter value={summaryPeriod} onChange={setSummaryPeriod} />
+      {summary.isError && <div role="alert">تعذر تحميل الإجماليات. <button type="button" onClick={() => void summary.refetch()}>إعادة المحاولة</button></div>}
       <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))" }}>
-        <SummaryKpiCard icon="📋" label="إجمالي التنفيذ" value={totalCount} tone="navy" />
-        <SummaryKpiCard icon="✅" label="منفذ" value={doneCount} tone="emerald" />
-        <SummaryKpiCard icon="⏳" label="قيد التنفيذ" value={pendingCount} tone="sky" />
-        <SummaryKpiCard icon="📅" label="تنفيذ اليوم" value={todayCount} tone="amber" onClick={onTodayClick} />
+        <SummaryKpiCard icon="📋" label="إجمالي التنفيذ" value={summary.data?.total ?? "—"} tone="navy" />
+        <SummaryKpiCard icon="✅" label="منفذ" value={summary.data?.done ?? "—"} tone="emerald" />
+        <SummaryKpiCard icon="⏳" label="قيد التنفيذ" value={summary.data?.pending ?? "—"} tone="sky" />
+        <SummaryKpiCard icon="📅" label="تنفيذ اليوم" value={summary.data?.today ?? "—"} tone="amber" onClick={onTodayClick} />
       </div>
     </div>
   );
@@ -264,7 +240,7 @@ function SummaryKpiCard({
 }: {
   icon: string;
   label: string;
-  value: number;
+  value: number | "—";
   tone: "navy" | "emerald" | "sky" | "amber";
   onClick?: () => void;
 }) {
@@ -316,7 +292,7 @@ function SummaryKpiCard({
       </div>
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ fontSize: 11, color: "#64748b", fontWeight: 700, marginBottom: 3 }}>{label}</div>
-        <div style={{ fontSize: 18, color: "#0f172a", fontWeight: 800 }}>{value.toLocaleString("ar")}</div>
+        <div style={{ fontSize: 18, color: "#0f172a", fontWeight: 800 }}>{(typeof value === "number" ? value.toLocaleString("ar") : value)}</div>
       </div>
     </div>
   );
