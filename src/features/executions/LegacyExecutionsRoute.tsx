@@ -14,8 +14,8 @@ import { postExecutionFinancials, deleteExecutionWithFinancials } from "@/lib/ex
 import { usePerm } from "@/hooks/usePerm";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { PaginationControls } from "@/hooks/usePagination";
-import { useExecutionListData } from "@/hooks/useExecutionListData";
-import { EXECUTION_LIST_QUERY_KEY, executionListFilters, readExecutionExport } from "@/lib/executionList";
+import { useExecutionFacet, useExecutionListData } from "@/hooks/useExecutionListData";
+import { EXECUTION_LIST_QUERY_KEY, executionListFilters, readExecutionExport, type ExecutionListFacet } from "@/lib/executionList";
 import { useQueryClient } from "@tanstack/react-query";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { Modal } from "@/components/Modal";
@@ -182,10 +182,10 @@ function ExecutionsPage() {
 
 
   // Column definitions
-  const EXECUTION_COLUMNS: (ColumnDef & {
-    filter?: "text" | "date" | "multi";
-    accessor: (e: Execution) => string;
-  })[] = [
+  const EXECUTION_COLUMNS: (ColumnDef & { accessor: (e: Execution) => string } & (
+    | { filter: "multi"; key: ExecutionListFacet | "validity" }
+    | { filter?: "text" | "date" }
+  ))[] = [
     { key: "name", label: "الاسم", filter: "text", accessor: (e) => e.passenger_name || "" },
     { key: "nid", label: "الرقم القومي", filter: "text", accessor: (e) => e.national_id || "" },
     { key: "dob", label: "تاريخ الميلاد", filter: "date", accessor: (e) => e.dob || "" },
@@ -238,15 +238,11 @@ function ExecutionsPage() {
     today: todayISO, archive: archiveMode, month: archiveMonth,
     filters: executionListFilters(debouncedFilters), validityDays,
   };
-  const { meta, result } = useExecutionListData(scope, requestedPage, pageSize, tab === "list" && !settlingFilters);
+  const { meta, result } = useExecutionListData(scope, requestedPage, pageSize, tab === "list", settlingFilters);
   const page = result.data?.page ?? requestedPage;
   const pageRows = settlingFilters ? [] : result.data?.rows ?? [];
   const total = result.data?.total ?? 0;
   const archiveMonthOptions = [...(meta.data?.months ?? [])].sort().reverse();
-  const optionsFor = (key: string) => {
-    if (key === "validity") return ["جارية", "منتهية"];
-    return (meta.data?.options[key] ?? []).filter((v): v is string => Boolean(v)).sort();
-  };
   const refreshReadModel = () => void queryClient.invalidateQueries({ queryKey: EXECUTION_LIST_QUERY_KEY });
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -356,15 +352,16 @@ function ExecutionsPage() {
           </div>
 
 
-          {meta.isError && <div role="alert">تعذر تحميل خيارات التنفيذات والأرشيف. <button type="button" onClick={() => void meta.refetch()}>إعادة المحاولة</button></div>}
+          {meta.isError && <div role="alert">تعذر تحميل معلومات الأرشيف. <button type="button" onClick={() => void meta.refetch()}>إعادة المحاولة</button></div>}
           <div className="card" style={{ padding: 0, overflow: "hidden" }}>
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1300, fontSize: 13 }}>
                 <thead>
                   <tr style={{ background: "#f8fafc" }}>
                     <th style={thStyle}>م</th>
-                    {visibleColumns.map((c) => (
-                      <th key={c.key} style={thStyle}>
+                    {visibleColumns.map((c) => {
+                      const facet = c.filter === "multi" && c.key !== "validity" ? c.key : undefined;
+                      return <th key={c.key} style={thStyle}>
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
                           <span>{c.label}</span>
                           {c.filter && (
@@ -372,12 +369,15 @@ function ExecutionsPage() {
                               label={c.label}
                               state={safeFilters[c.key]}
                               onChange={(s) => setF(c.key, s)}
-                              options={c.filter === "multi" ? optionsFor(c.key) : undefined}
+                              options={c.key === "validity" ? ["جارية", "منتهية"] : undefined}
+                              renderBody={facet ? (state, onChange) =>
+                                <ExecutionFacetBody today={todayISO} facet={facet} state={state} onChange={onChange} />
+                              : undefined}
                             />
                           )}
                         </span>
-                      </th>
-                    ))}
+                      </th>;
+                    })}
                     <th style={thStyle}>إجراءات</th>
                   </tr>
                 </thead>
@@ -447,6 +447,23 @@ function ExecutionsPage() {
         />
       )}
     </div>
+  );
+}
+
+function ExecutionFacetBody({ today, facet, state, onChange }: {
+  today: string;
+  facet: ExecutionListFacet;
+  state: CF.ColumnFilterState;
+  onChange: (state: CF.ColumnFilterState) => void;
+}) {
+  const options = useExecutionFacet(today, facet);
+  return (
+    <>
+      {options.isPending && <div role="status">جارٍ تحميل اختيارات الفلتر…</div>}
+      {options.isError && <div role="alert">تعذر تحميل اختيارات الفلتر. <button type="button" onClick={() => void options.refetch()}>إعادة المحاولة</button></div>}
+      {(options.data || (state.type === "multiSelect" && state.selected.length > 0)) &&
+        <CF.ColumnFilterBody state={state} onChange={onChange} options={options.data} />}
+    </>
   );
 }
 

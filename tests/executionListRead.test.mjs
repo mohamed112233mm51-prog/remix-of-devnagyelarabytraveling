@@ -10,6 +10,7 @@ const db = new PGlite();
 const day = "2026-11-15";
 const id = n => "00000000-0000-4000-8000-" + String(n).padStart(12,"0");
 const migration = readFileSync(new URL("../supabase/migrations/20261202225422_execution_list_read_model.sql", import.meta.url), "utf8");
+const lazyOptionsMigration = readFileSync(new URL("../supabase/migrations/20261203231012_execution_list_lazy_options.sql", import.meta.url), "utf8");
 const normalize = value => String(value ?? "").trim().replace(/\s+/g," ");
 function label(e, kind) {
   return (Array.isArray(e.services) ? e.services : []).filter(s => s?.kind === kind || (!s?.kind && Number(s?.[kind+"_price"] || 0) > 0)).map(s => s?.service_type).filter(Boolean).join(" + ");
@@ -32,6 +33,7 @@ before(async () => {
     GRANT SELECT ON executions,agents,issuing_companies TO authenticated;
   `);
   await db.exec(migration);
+  await db.exec(lazyOptionsMigration);
   await db.query("INSERT INTO agents VALUES($1,'وكيل   أ');", [id(10001)]);
   await db.query("INSERT INTO issuing_companies VALUES($1,'شركة ب');", [id(10002)]);
   await db.query(`
@@ -43,7 +45,7 @@ before(async () => {
       (ARRAY[DATE '2026-11-15',DATE '2026-10-02',NULL,DATE '2026-12-01'])[n%4 + 1],
       CASE WHEN n=1501 THEN 'hidden' WHEN n%17=0 THEN 'مسافر %_ AbC' ELSE 'مسافر عادي' END,
       'ID'||n, CASE WHEN n%2=0 THEN DATE '1990-01-01' END, 'P'||n,'القاهرة','ملاحظة',
-      CASE WHEN n%2=0 THEN $1::uuid END, CASE WHEN n%3=0 THEN $2::uuid END,'القاهرة','بنغازي','طيران','بالغ',
+      CASE WHEN n%2=0 THEN $1::uuid END, CASE WHEN n%3=0 THEN $2::uuid END,'القاهرة',CASE WHEN n=1501 THEN 'hidden-destination' ELSE 'بنغازي' END,'طيران','بالغ',
       CASE n%3 WHEN 0 THEN '[{"service_type":"تذكرة","company_price":"1e2"},{"kind":"company","service_type":"موافقة"}]'::jsonb
         WHEN 1 THEN '[{"kind":"agent","service_type":"خدمة"},{"kind":"0","service_type":"ignored","agent_price":5}]'::jsonb ELSE '[]'::jsonb END,
       CASE WHEN n%2=0 THEN DATE '2026-10-16' ELSE DATE '2026-10-15' END, n%7<>0
@@ -57,6 +59,9 @@ after(async()=>db.close());
 async function rpc(mode, {archive=false, month=null, filters={}, page=0, size=50, start=null, end=null, after=null}={}) {
   return (await db.query("SELECT public.read_execution_list($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) AS x",
     [mode,day,archive,month,filters,30,page,size,start,end,after?.created_at??null,after?.id??null])).rows[0].x;
+}
+async function featureOptions(facet = null) {
+  return (await db.query("SELECT public.read_execution_list_filters($1,$2) AS x", [day,facet])).rows[0].x;
 }
 const scope = {today:day,archive:false,month:"",filters:{},validityDays:30};
 
@@ -100,6 +105,44 @@ test("historic facets, literal search, whitespace, missing names, dates, service
   }
 });
 
+test("eager archive metadata still matches, and all ten lazy facets preserve the old full-history values", async () => {
+  const { options, ...archive } = await rpc("meta");
+  await db.exec("BEGIN READ ONLY");
+  try {
+    assert.deepEqual(await featureOptions(), archive);
+    for (const [facet, values] of Object.entries(options)) {
+      assert.deepEqual((await featureOptions(facet)).options, values ?? [], facet);
+    }
+    assert.deepEqual((await featureOptions("destination")).options, ["بنغازي"]);
+    await assert.rejects(featureOptions("passport"), /غير صالح/);
+  } finally { await db.exec("ROLLBACK"); }
+});
+
+test("frontend reads archive without a facet and requests just the column that was opened", async () => {
+  const calls = [];
+  const client = { rpc(name, args) {
+    assert.equal(name, "read_execution_list_filters");
+    calls.push(args);
+    return featureOptions(args.p_facet).then(data => ({data, error:null}));
+  }};
+  const archive = await api.readExecutionArchive(client, day);
+  assert.equal(archive.archived, rows.filter(e => e.travel_date && e.travel_date < "2026-11-01").length);
+  assert.deepEqual(calls, [{p_today:day}]);
+  assert.deepEqual(await api.readExecutionFacet(client, day, "destination"), ["بنغازي"]);
+  assert.deepEqual(calls[1], {p_today:day,p_facet:"destination"});
+  assert.equal(calls.length, 2);
+});
+
+test("the dynamic option reader is mounted only inside an open popover", () => {
+  const col=readFileSync(new URL("../src/components/ColumnFilter.tsx", import.meta.url), "utf8");
+  const hook=readFileSync(new URL("../src/hooks/useExecutionListData.ts", import.meta.url), "utf8");
+  const route=readFileSync(new URL("../src/features/executions/LegacyExecutionsRoute.tsx", import.meta.url), "utf8");
+  assert.match(col, /open && pos[\s\S]+createPortal[\s\S]+renderBody\(safeState, onChange\)/);
+  assert.match(route, /const facet = c.filter === "multi" && c.key !== "validity"/);
+  assert.match(route, /function ExecutionFacetBody[\s\S]+useExecutionFacet\(today, facet\)/);
+  assert.doesNotMatch(hook.split("export function useExecutionFacet")[0], /"facet", today|readExecutionMeta\(/);
+});
+
 test("new KPI RPC exactly preserves every old date scope and today cancellation exclusion",async()=>{
   for (const period of ["today","week","month","year","all"]) {
     const found = await rpc("summary",{ start:summaryPeriodStart(period,day),end:summaryPeriodEndExclusive(period,day) });
@@ -132,8 +175,10 @@ test("ACL, view permission and row policies cannot be bypassed by the list RPC",
   try {
     await db.exec("SELECT set_config('fixture.allowed','no',false)");
     await assert.rejects(rpc("page"),/صلاحية/);
+    await assert.rejects(featureOptions("company"),/صلاحية/);
     await db.exec("RESET ROLE; SET ROLE anon");
     await assert.rejects(rpc("page"),/permission denied/);
+    await assert.rejects(featureOptions(),/permission denied/);
   } finally { await db.exec("RESET ROLE; SET ROLE authenticated; SELECT set_config('fixture.allowed','yes',false)"); }
 });
 
@@ -156,7 +201,7 @@ test("route has no unconditional history store; payer/save paths stay out of the
 
 test("cold list payload includes at most 50 row objects plus compact summaries", async () => {
   const current = await rpc("page");
-  const metadata = await rpc("meta");
+  const metadata = await featureOptions();
   const summary = await rpc("summary");
   const oldBytes = Buffer.byteLength(JSON.stringify(rows));
   const newBytes = [current, metadata, summary].reduce((sum, p) => sum + Buffer.byteLength(JSON.stringify(p)), 0);

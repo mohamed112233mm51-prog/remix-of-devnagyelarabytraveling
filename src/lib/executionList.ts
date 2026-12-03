@@ -12,10 +12,11 @@ export type ExecutionListScope = {
   validityDays: number;
 };
 export type ExecutionListPage = { total: number; page: number; rows: Execution[] };
-export type ExecutionListMeta = ExecutionListSummary & { archived: number; months: string[]; options: Record<string, (string | null)[] | null> };
+export type ExecutionArchiveMeta = ExecutionListSummary & { archived: number; months: string[] };
+export type ExecutionListFacet = "agent" | "company" | "status" | "op_status" | "departure" | "destination" | "airline" | "passenger_type" | "company_services" | "agent_services";
 export type ExecutionListSummary = { total: number; done: number; pending: number; today: number };
 type ReadArgs = {
-  p_mode: "meta" | "summary" | "page" | "export";
+  p_mode: "summary" | "page" | "export";
   p_today: string;
   p_archive?: boolean;
   p_month?: string;
@@ -29,6 +30,9 @@ type ReadArgs = {
   p_after_id?: string;
 };
 type ExecutionReadClient = { rpc(name: "read_execution_list", args: ReadArgs): {
+  abortSignal(signal: AbortSignal): PromiseLike<ReadResponse>;
+} & PromiseLike<ReadResponse> };
+type ExecutionFilterClient = { rpc(name: "read_execution_list_filters", args: { p_today: string; p_facet?: ExecutionListFacet }): {
   abortSignal(signal: AbortSignal): PromiseLike<ReadResponse>;
 } & PromiseLike<ReadResponse> };
 type ReadResponse = { data: unknown; error: { message: string; code?: string } | null };
@@ -46,7 +50,10 @@ export function executionListFilters(filters: Record<string, ColumnFilterState>)
 }
 
 async function runRead(client: ExecutionReadClient, args: ReadArgs, signal?: AbortSignal) {
-  const request = client.rpc("read_execution_list", args);
+  return await readResponse(client.rpc("read_execution_list", args), signal);
+}
+
+async function readResponse(request: ReturnType<ExecutionReadClient["rpc"]>, signal?: AbortSignal) {
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error?.code === "PGRST202") throw new Error("يلزم تطبيق تحديث قراءة التنفيذات على قاعدة البيانات.");
   if (error) throw new Error(error.message);
@@ -72,8 +79,16 @@ export async function readExecutionPage(client: ExecutionReadClient, scope: Exec
   return data;
 }
 
-export async function readExecutionMeta(client: ExecutionReadClient, today: string, signal?: AbortSignal) {
-  return await runRead(client, { p_mode: "meta", p_today: today }, signal) as ExecutionListMeta;
+export async function readExecutionArchive(client: ExecutionFilterClient, today: string, signal?: AbortSignal) {
+  const data = await readResponse(client.rpc("read_execution_list_filters", { p_today: today }), signal) as ExecutionArchiveMeta;
+  if (!Array.isArray(data.months) || !Number.isSafeInteger(data.archived)) throw new Error("تعذر تأكيد أرشيف التنفيذات.");
+  return data;
+}
+
+export async function readExecutionFacet(client: ExecutionFilterClient, today: string, facet: ExecutionListFacet, signal?: AbortSignal) {
+  const data = await readResponse(client.rpc("read_execution_list_filters", { p_today: today, p_facet: facet }), signal) as { options: unknown };
+  if (!Array.isArray(data.options)) throw new Error("تعذر تأكيد اختيارات الفلتر.");
+  return data.options.filter((value): value is string => typeof value === "string" && Boolean(value)).sort();
 }
 
 export async function readExecutionSummary(client: ExecutionReadClient, today: string, start: string | null, end: string | null, signal?: AbortSignal) {

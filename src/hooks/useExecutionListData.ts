@@ -4,8 +4,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { usePerm } from "@/hooks/usePerm";
 import {
-  EXECUTION_LIST_QUERY_KEY, readExecutionMeta, readExecutionPage, readExecutionSummary,
-  type ExecutionListScope,
+  EXECUTION_LIST_QUERY_KEY, readExecutionArchive, readExecutionFacet, readExecutionPage, readExecutionSummary,
+  type ExecutionListFacet, type ExecutionListScope,
 } from "@/lib/executionList";
 import { summaryPeriodStart, summaryPeriodEndExclusive, type SummaryPeriod } from "@/lib/summaryPeriod";
 
@@ -42,22 +42,33 @@ export function useExecutionReadInvalidation() {
   }, [id, queryClient, userId, enabled]);
 }
 
-export function useExecutionListData(scope: ExecutionListScope, page: number, size: number, visible: boolean) {
+export function useExecutionListData(scope: ExecutionListScope, page: number, size: number, visible: boolean, settlingFilters: boolean) {
   const { userId, enabled } = useExecutionReadAccess();
   const key = [...EXECUTION_LIST_QUERY_KEY, userId];
   const meta = useQuery({
-    queryKey: [...key, "meta", scope.today],
-    queryFn: ({ signal }) => readExecutionMeta(supabase, scope.today, signal),
+    queryKey: [...key, "archive", scope.today],
+    queryFn: ({ signal }) => readExecutionArchive(supabase, scope.today, signal),
     enabled: enabled && visible,
     staleTime: 10_000, gcTime: 60_000,
   });
   const result = useQuery({
     queryKey: [...key, "page", scope, page, size],
     queryFn: ({ signal }) => readExecutionPage(supabase, scope, page, size, signal),
-    enabled: enabled && visible,
+    enabled: enabled && visible && !settlingFilters,
     staleTime: 5_000, gcTime: 30_000,
   });
   return { meta, result };
+}
+
+/** Mounted only inside an open dynamic column filter. Closing it releases the query observer. */
+export function useExecutionFacet(today: string, facet: ExecutionListFacet) {
+  const { userId, enabled } = useExecutionReadAccess();
+  return useQuery({
+    queryKey: [...EXECUTION_LIST_QUERY_KEY, userId, "facet", today, facet],
+    queryFn: ({ signal }) => readExecutionFacet(supabase, today, facet, signal),
+    enabled,
+    staleTime: 30_000, gcTime: 5 * 60_000,
+  });
 }
 
 export function useExecutionSummary(today: string, period: SummaryPeriod) {

@@ -1507,6 +1507,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      read_execution_list_filters: {
+        Args: { p_today: string; p_facet?: string }
+        Returns: Json
+      }
       read_execution_list: {
         Args: {
           p_mode: string
