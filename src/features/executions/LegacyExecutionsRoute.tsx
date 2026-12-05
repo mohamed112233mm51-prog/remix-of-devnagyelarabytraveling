@@ -238,6 +238,7 @@ function ExecutionsPage() {
     { key: "validity", label: "صلاحية الموافقة", filter: "multi", accessor: (e) => {
       const r = computeValidity(e); return r ? `${r.expiry} (${r.expired ? "منتهية" : "جارية"})` : "-";
     } },
+    { key: "created_at", label: "تاريخ إنشاء التنفيذ", accessor: (e) => toDisplayDate(e.created_at) },
   ];
 
   const initialFilters = (): Record<string, CF.ColumnFilterState> => {
