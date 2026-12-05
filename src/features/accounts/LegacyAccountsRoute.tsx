@@ -72,12 +72,14 @@ function AccountsPage() {
 
 
 
-  const debouncedSearch = useDebouncedValue(search, 250);
+  const searchTerm = search.trim().toLowerCase();
+  const debouncedSearch = useDebouncedValue(searchTerm, 250);
+  const query = searchTerm ? debouncedSearch : "";
   const filtered = useMemo(() => agents.filter((a) =>
-    !debouncedSearch || a.name.toLowerCase().includes(debouncedSearch.toLowerCase()),
-  ), [agents, debouncedSearch]);
+    query ? a.name.toLowerCase().includes(query) : a.status === "نشط",
+  ), [agents, query]);
 
-  const { pageRows, Controls, page, pageSize } = usePagination(filtered, 50);
+  const { pageRows, Controls, page, pageSize, setPage } = usePagination(filtered, 50);
 
   return (
     <div className="section active accounts-page">
@@ -150,9 +152,12 @@ function AccountsPage() {
               <Search size={15} strokeWidth={2} className="search-wrap-icon" />
               <input
                 className="search-input search-input--with-icon"
-                placeholder="ابحث بالاسم أو الكود..."
+                placeholder="ابحث باسم الوكيل..."
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(0);
+                }}
               />
             </div>
           </div>
@@ -171,7 +176,16 @@ function AccountsPage() {
                   </thead>
                   <tbody>
                     {filtered.length === 0 ? (
-                      <tr><td colSpan={10}><div className="empty"><div className="empty-icon">👥</div><div className="empty-text">أضف وكلاء من تبويب "وكيل جديد"</div></div></td></tr>
+                      <tr>
+                        <td colSpan={10}>
+                          <div className="empty">
+                            <div className="empty-icon">👥</div>
+                            <div className="empty-text">
+                              {query ? "لا يوجد وكلاء مطابقون للبحث" : "لا يوجد وكلاء نشطون"}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
                     ) : pageRows.map((a, i) => {
                       const idx = page * pageSize + i;
                       const s = stats.get(a.id) || { trips: new CurrencyMap(), paid: new CurrencyMap(), due: new CurrencyMap() };
