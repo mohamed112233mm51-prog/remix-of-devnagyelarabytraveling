@@ -39,7 +39,21 @@ export function usePagination<T>(rows: T[], initialPageSize = 50): UsePagination
     [safeRows, page, pageSize],
   );
 
-  const Controls: UsePaginationResult<T>["Controls"] = ({ className, style }) => {
+  const Controls: UsePaginationResult<T>["Controls"] = (props) =>
+    renderPaginationControls({ ...props, page, pageSize, total, setPage, setPageSize });
+
+  return { page, pageSize, setPage, setPageSize, pageCount, total, pageRows, Controls };
+}
+
+type PaginationControlsProps = {
+  page: number; pageSize: number; total: number; setPage: (p: number) => void; setPageSize: (n: number) => void;
+  className?: string; style?: React.CSSProperties;
+};
+export function PaginationControls(props: PaginationControlsProps) {
+  return renderPaginationControls(props);
+}
+function renderPaginationControls({ page, pageSize, total, setPage, setPageSize, className, style }: PaginationControlsProps) {
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
     if (pageCount <= 1) return null;
     const from = page * pageSize + 1;
     const to = Math.min(total, (page + 1) * pageSize);
@@ -149,7 +163,4 @@ export function usePagination<T>(rows: T[], initialPageSize = 50): UsePagination
         </div>
       </div>
     );
-  };
-
-  return { page, pageSize, setPage, setPageSize, pageCount, total, pageRows, Controls };
 }

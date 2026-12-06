@@ -1507,6 +1507,27 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      read_execution_list_filters: {
+        Args: { p_today: string; p_facet?: string }
+        Returns: Json
+      }
+      read_execution_list: {
+        Args: {
+          p_mode: string
+          p_today: string
+          p_archive?: boolean
+          p_month?: string
+          p_filters?: Json
+          p_validity_days?: number
+          p_page?: number
+          p_limit?: number
+          p_start?: string
+          p_end?: string
+          p_after_at?: string
+          p_after_id?: string
+        }
+        Returns: Json
+      }
       app_financial_action_allowed: {
         Args: { p_action: string; p_owner_section: string }
         Returns: boolean

@@ -31,6 +31,7 @@ test("single upload carries the read expiry into the existing execution prefill,
   const module = compile(source + "\nexport { ExecutionsRouteWithPeriod };", {
     ...imports(source), react: { useState: initial => [index++ === 0 ? {} : initial, () => {}], useEffect() {} },
     "react/jsx-runtime": { jsx, jsxs: jsx }, "react-dom": { createPortal: node => node },
+    "@/hooks/useExecutionListData": { useExecutionReadInvalidation() {} },
     "@tanstack/react-router": { createFileRoute: () => options => ({ options }) },
     "@/features/executions/LegacyExecutionsRoute": { Route: { options: { component() {} } } },
     "@/lib/passportExpiry": expiry,
