@@ -7,7 +7,7 @@ import { useLive, type Agent, type IssuingCompany } from "@/lib/db";
 import { useAuth } from "@/hooks/useAuth";
 import { checkPerm } from "@/hooks/usePerm";
 import { SearchableSelect } from "@/components/inputs/SearchableSelect";
-import { isActiveAgent } from "@/lib/activeFilter";
+import { activeCompanyOptions, findActiveCompany, isActiveAgent } from "@/lib/activeFilter";
 import { ShieldAlert, Tag, Search, ChevronLeft } from "lucide-react";
 
 export const Route = createFileRoute("/service-pricing")({
@@ -94,22 +94,14 @@ function ServicePricingPage() {
 
 function ManagePanel() {
   const { rows: companies } = useLive<IssuingCompany>("issuing_companies");
-  const { company: companyId = "", tier } = Route.useSearch();
+  const { company: requestedCompanyId, tier } = Route.useSearch();
+  const companyId = findActiveCompany(companies, requestedCompanyId)?.id || "";
   const navigate = Route.useNavigate();
   const setCompanyId = (company: string) => {
     void navigate({ search: { company: company || undefined }, hash: "manage" });
   };
 
-  const companyOptions = useMemo(
-    () =>
-      companies
-        .filter((c: any) => ((c.status || "نشط") === "نشط") || c.id === companyId)
-        .map((c) => ({
-          value: c.id,
-          label: ((c as any).status || "نشط") === "نشط" ? c.company_name : `${c.company_name} (غير نشطة)`,
-        })),
-    [companies, companyId],
-  );
+  const companyOptions = useMemo(() => activeCompanyOptions(companies), [companies]);
 
   return (
     <>
@@ -134,6 +126,7 @@ function ManagePanel() {
 
       {companyId ? (
         <CompanyPricingTab
+          key={companyId}
           companyId={companyId}
           tierPages={{
             tier,
@@ -159,7 +152,8 @@ function LookupPanel() {
   const { rows: agents } = useLive<Agent & { tier?: string }>("agents");
   const { rows: companies } = useLive<IssuingCompany>("issuing_companies");
   const [agentId, setAgentId] = useState<string>("");
-  const [companyId, setCompanyId] = useState<string>("");
+  const [selectedCompanyId, setCompanyId] = useState<string>("");
+  const companyId = findActiveCompany(companies, selectedCompanyId)?.id || "";
 
   const activeAgents = useMemo(() => agents.filter(isActiveAgent), [agents]);
   const agent = activeAgents.find((a) => a.id === agentId);
@@ -173,16 +167,7 @@ function LookupPanel() {
         })),
     [activeAgents],
   );
-  const companyOptions = useMemo(
-    () =>
-      companies
-        .filter((c: any) => ((c.status || "نشط") === "نشط") || c.id === companyId)
-        .map((c) => ({
-          value: c.id,
-          label: ((c as any).status || "نشط") === "نشط" ? c.company_name : `${c.company_name} (غير نشطة)`,
-        })),
-    [companies, companyId],
-  );
+  const companyOptions = useMemo(() => activeCompanyOptions(companies), [companies]);
 
   return (
     <>

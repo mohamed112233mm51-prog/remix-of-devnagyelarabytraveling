@@ -19,7 +19,7 @@ const columnFilter = loadTsModule("src/components/ColumnFilter.tsx", {
   ...reactDeps, "react-dom": {}, "lucide-react": {},
 });
 
-function renderList(preferences, agent) {
+function renderList(preferences, agent, company) {
   const row = {
     id: "execution", passenger_name: "مسافر", services: [],
     created_at: "2026-12-03T13:27:49.401+00:00",
@@ -28,6 +28,7 @@ function renderList(preferences, agent) {
     travel_date: "2026-12-10",
     status: "سريع", operation_status: "منفذ",
     agent_id: agent?.id || null,
+    approval_company_id: company?.id || null,
   };
   const persistentVisibility = loadTsModule("src/hooks/usePersistentColumnVisibility.ts", {
     react,
@@ -41,7 +42,7 @@ function renderList(preferences, agent) {
     "@/hooks/usePerm": { usePerm: () => ({}) },
     "@/hooks/useCompleteFinancialTables": { useCompleteFinancialTable: () => ({ rows: [row] }) },
     "@/lib/db": {
-      useLive: (table) => ({ rows: table === "agents" && agent ? [agent] : [] }),
+      useLive: (table) => ({ rows: table === "agents" && agent ? [agent] : table === "issuing_companies" && company ? [company] : [] }),
       useDropdownOptions: () => [],
     },
     "@/hooks/usePagination": loadTsModule("src/hooks/usePagination.tsx", reactDeps),
@@ -88,4 +89,15 @@ test("execution history and exports keep the row and hide its inactive agent nam
   const after = renderList(undefined, { ...agent, status: "غير نشط" });
   assert.equal(after.cells[after.headers.indexOf("الوكيل")], "—");
   assert.deepEqual(after.exportData.rows, [{ ...before.exportData.rows[0], agent: "—" }]);
+});
+
+test("execution history and exports keep the row and hide the inactive approval company name", () => {
+  const company = { id: "company", company_name: "شركة إصدار معروفة", status: "نشط" };
+  const before = renderList(undefined, undefined, company);
+  assert.equal(before.cells[before.headers.indexOf("جهة الموافقة")], company.company_name);
+  assert.equal(before.exportData.rows[0].company, company.company_name);
+
+  const after = renderList(undefined, undefined, { ...company, status: "غير نشط" });
+  assert.equal(after.cells[after.headers.indexOf("جهة الموافقة")], "—");
+  assert.deepEqual(after.exportData.rows, [{ ...before.exportData.rows[0], company: "—" }]);
 });

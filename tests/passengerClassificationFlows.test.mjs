@@ -83,7 +83,11 @@ function setup(kind, editing, pricingOptions = {}) {
   const module = { exports: {} };
   new Function("require", "module", "exports", "window", compiled)(name => deps[name] ?? {}, module, module.exports, window);
   const component = module.exports[kind === "settings" ? "PassengerClassificationSettings" : "ExecutionForm"];
-  const props = { editing, agents: pricingOptions.agents || [], companies: [], activeCompanies: [], merchants: [], approvalStatuses: [], operationStatuses: [], departures: [], destinations: [], airlines: [], serviceKinds: [], passengerTypes: config.options.map(o => o.value), onDone: () => calls.push({ method: "done" }) };
+  const companies = pricingOptions.companies || [
+    { id: "c1", company_name: "شركة أولى", status: "نشط" },
+    { id: "c2", company_name: "شركة ثانية", status: "نشط" },
+  ];
+  const props = { editing, agents: pricingOptions.agents || [], companies, merchants: [], approvalStatuses: [], operationStatuses: [], departures: [], destinations: [], airlines: [], serviceKinds: [], passengerTypes: config.options.map(o => o.value), onDone: () => calls.push({ method: "done" }) };
   function render() { cursor = 0; dirty = false; tree = component(props); while (effects.length) effects.shift()(); }
   async function settle() { for (let i = 0; i < 12; i++) { await flush(); if (dirty) render(); } }
   function nodes(node = null) { if (arguments.length === 0) node = tree; if (Array.isArray(node)) return node.flatMap(nodes); if (!node || typeof node !== "object") return []; return [node, ...nodes(node.props.children ?? null)]; }
@@ -334,6 +338,34 @@ test("a stale inactive agent selection cannot create a new execution", async () 
   await h.save();
   assert.ok(h.messages.includes("اختر وكيلًا نشطًا"));
   assert.equal(h.calls.some(c => c.method === "postExecutionFinancials"), false);
+});
+
+const inactiveCompany = { id: "c1", company_name: "شركة إصدار سابقة", status: "غير نشط" };
+const activeCompany = { id: "c2", company_name: "شركة إصدار نشطة", status: "نشط" };
+
+test("saved executions retain the hidden approval and supplier links without listing the inactive company", async () => {
+  const h = setup("execution", savedExecution(), { companies: [inactiveCompany, activeCompany] });
+  for (const label of ["جهة الموافقة (الشركة الصادرة)", "الشركة الصادرة"]) {
+    assert.deepEqual(h.control(label).props.options, [{ value: activeCompany.id, label: activeCompany.company_name }]);
+  }
+  await h.change("ملاحظات", "تعديل بيان تاريخي");
+  await h.save();
+  const { args } = h.calls.find((call) => call.method === "postExecutionFinancials");
+  assert.equal(args.executionPatch.approval_company_id, inactiveCompany.id);
+  assert.equal(args.executionPatch.services[0].company_id, inactiveCompany.id);
+  assert.equal(args.executionPatch.services[0].company_price, 700);
+});
+
+test("stale approval or purchase company selections cannot post a new execution", async () => {
+  const h = await newExecutionForm({ companies: [inactiveCompany, activeCompany] });
+  await h.save();
+  assert.ok(h.messages.includes("اختر شركة صادرة نشطة"));
+  assert.equal(h.calls.some((call) => call.method === "postExecutionFinancials"), false);
+  await h.change("جهة الموافقة (الشركة الصادرة)", activeCompany.id);
+  await h.change("الشركة الصادرة", inactiveCompany.id);
+  await h.save();
+  assert.equal(h.messages.filter((message) => message === "اختر شركة صادرة نشطة").length, 2);
+  assert.equal(h.calls.some((call) => call.method === "postExecutionFinancials"), false);
 });
 
 test("manual buy/sell prices survive all pricing dimensions, failed save and draft restore; draft metadata never reaches the financial gateway", async () => {

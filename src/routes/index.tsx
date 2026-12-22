@@ -36,6 +36,7 @@ import {
 } from "@/lib/dashboardCollections";
 import { useBranding, BRAND_NAVY, BRAND_GOLD } from "@/lib/branding";
 import { summarizeExpenses, computeTreasurySummary, computeTopAgentsByCollected, computeDashboardLifetime, useMerchantTotals, CurrencyMap } from "@/lib/financialSummary";
+import { isActiveCompany } from "@/lib/activeFilter";
 import { CurrencyLines } from "@/components/CurrencyLines";
 import { FinancialPositionPanel } from "@/components/FinancialPositionPanel";
 import { usePerm } from "@/hooks/usePerm";
@@ -402,6 +403,7 @@ function Dashboard() {
 
   // 2. Top issuing companies by services provided — executions only (real executed work)
   const topCompanies = useMemo(() => {
+    const nameOf = new Map(companies.filter(isActiveCompany).map((c) => [c.id, c.company_name]));
     const byCo = new Map<string, { count: number; services: Map<string, number> }>();
     for (const ex of executedRows) {
       const services = Array.isArray((ex as any).services) ? (ex as any).services : [];
@@ -409,7 +411,7 @@ function Dashboard() {
         if (!s || typeof s !== "object") continue;
         if ((s as any).kind !== "company") continue;
         const companyId = (s as any).company_id;
-        if (!companyId) continue;
+        if (!nameOf.has(companyId)) continue;
         const count = Math.max(1, Math.round(Number((s as any).count) || 1));
         const label = String((s as any).service_type || (s as any).type || (s as any).name || "—").trim() || "—";
         const cur = byCo.get(companyId) || { count: 0, services: new Map<string, number>() };
@@ -418,7 +420,6 @@ function Dashboard() {
         byCo.set(companyId, cur);
       }
     }
-    const nameOf = new Map(companies.map((c) => [c.id, c.company_name]));
     return Array.from(byCo.entries())
       .map(([id, v]) => {
         let top = "—"; let max = 0;
@@ -770,7 +771,7 @@ function Dashboard() {
         </SectionCard>
 
         <SectionCard title="الشركات الصادرة" icon={<Building2 size={16} />} accent="navy">
-          <Stat label="عدد الشركات" value={fmtNum(companies.filter((c: any) => (c.status || "نشط") === "نشط").length)} />
+          <Stat label="عدد الشركات" value={fmtNum(companies.filter(isActiveCompany).length)} />
           <Stat label="إجمالي الخدمات" valueNode={<CurrencyLines map={companyStatsByCurrency.services} />} />
           <Stat label="المدفوعات" valueNode={<CurrencyLines map={companyStatsByCurrency.paid} />} tone="green" />
           <Stat label="المتبقي" valueNode={<CurrencyLines map={companyStatsByCurrency.due} />} tone="red" />

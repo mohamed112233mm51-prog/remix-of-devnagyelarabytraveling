@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  fmtDL, fmtNum, fmtUSD, fmtCurrency, useLive, useDropdownOptions, withSelected, useTreasuryBalances,
+  badgeFor, fmtDL, fmtNum, fmtUSD, fmtCurrency, useLive, useDropdownOptions, withSelected, useTreasuryBalances,
   type IssuingCompany, type CompanyTransaction, type Merchant, type Agent, type UsdTreasuryTransaction, type Execution,
 } from "@/lib/db";
 import { buildAbsentLookup, ABSENT_ROW_STYLE } from "@/lib/absentApproval";
@@ -73,7 +73,7 @@ const COMPANY_STATEMENT_COLUMNS: ColumnDef[] = [
   { key: "departureDate", label: "تاريخ المغادرة" },
   { key: "actions", label: "إجراءات" },
 ];
-import { ACTIVE_AGENT_REQUIRED, activeOptions, findActiveAgent } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, ACTIVE_COMPANY_REQUIRED, activeCompanyOptions, findActiveAgent, findActiveCompany, isActiveCompany } from "@/lib/activeFilter";
 import { NumberInput } from "@/components/inputs/NumberInput";
 import { DateInput } from "@/components/inputs/DateInput";
 import { assertMerchantOutflowsAllowed } from "@/lib/merchantBalanceGuard";
@@ -101,7 +101,7 @@ function CompaniesPage() {
   const [statementCompanyId, setStatementCompanyId] = useState<string>("");
   const [search, setSearch] = useState("");
   const [editCompany, setEditCompany] = useState<IssuingCompany | null>(null);
-  const [viewCompany, setViewCompany] = useState<IssuingCompany | null>(null);
+  const [viewCompanyId, setViewCompanyId] = useState<string | null>(null);
 
   // ⚠️ Currency-Safe: كل حقل CurrencyMap مستقل بالعملة (لا خلط EGP/USD/LYD).
   const companiesSummary = useCompaniesSummary();
@@ -120,10 +120,13 @@ function CompaniesPage() {
   }, [companiesSummary]);
 
 
-  const debouncedSearch = useDebouncedValue(search, 250);
-  const filtered = useMemo(() => companies.filter((c) =>
-    !debouncedSearch || c.company_name.toLowerCase().includes(debouncedSearch.toLowerCase())
-  ), [companies, debouncedSearch]);
+  const searchTerm = search.trim().toLowerCase();
+  const debouncedSearch = useDebouncedValue(searchTerm, 250);
+  const query = searchTerm ? debouncedSearch : "";
+  const filtered = useMemo(() => companies.filter((company) =>
+    query ? company.company_name.toLowerCase().includes(query) : isActiveCompany(company),
+  ), [companies, query]);
+  const viewCompany = viewCompanyId ? filtered.find(({ id }) => id === viewCompanyId) : undefined;
 
   const { pageRows, Controls, page, pageSize } = usePagination(filtered, 50);
 
@@ -223,12 +226,12 @@ function CompaniesPage() {
                   </thead>
                   <tbody>
                     {filtered.length === 0 ? (
-                      <tr><td colSpan={8}><div className="empty"><div className="empty-icon">🏢</div><div className="empty-text">أضف شركة من تبويب "إضافة شركة جديدة"</div></div></td></tr>
+                      <tr><td colSpan={8}><div className="empty"><div className="empty-icon">🏢</div><div className="empty-text">{query ? "لا توجد شركات تطابق البحث" : "لا توجد شركات صادرة نشطة"}</div></div></td></tr>
                     ) : pageRows.map((c, i) => {
                       const idx = page * pageSize + i;
                       const s = stats.get(c.id) || { trips: new CurrencyMap(), paid: new CurrencyMap(), due: new CurrencyMap() };
                       return (
-                        <tr key={c.id} onClick={() => setViewCompany(c)} style={{ cursor: "pointer" }}>
+                        <tr key={c.id} onClick={() => setViewCompanyId(c.id)} style={{ cursor: "pointer" }}>
                           <td data-label="#">{idx + 1}</td>
                           <td className="bold" data-label="الشركة الصادرة">{c.company_name}</td>
                           <td data-label="الهاتف">{c.phone || "—"}</td>
@@ -236,7 +239,7 @@ function CompaniesPage() {
                           <td className="num-col" data-label="إجمالي الخدمات"><CurrencyLines map={s.trips} /></td>
                           <td className="num-col" data-label="المدفوع" style={{ color: "var(--green)", fontWeight: 700 }}><CurrencyLines map={s.paid} /></td>
                           <td className="num-col" data-label="المتبقي" style={{ fontWeight: 700 }}><CurrencyLines map={s.due} /></td>
-                          <td data-label="الحالة"><span className={`badge pill-badge ${((c as any).status || "نشط") === "نشط" ? "badge-green" : "badge-red"}`}>{(c as any).status || "نشط"}</span></td>
+                          <td data-label="الحالة"><span className={`badge pill-badge ${badgeFor(c.status)}`}>{c.status}</span></td>
                         </tr>
                       );
                     })}
@@ -266,23 +269,23 @@ function CompaniesPage() {
       {tab === "statement" && <AppErrorBoundary name="CompanyStatementTab"><CompanyStatementTab companies={companies} txns={txns} initialCompanyId={statementCompanyId} canExport={perm.export} /></AppErrorBoundary>}
 
       {editCompany && perm.edit && (
-        <EditCompanyModal company={editCompany} onClose={() => setEditCompany(null)} />
+        <EditCompanyModal company={companies.find(({ id }) => id === editCompany.id) || editCompany} onClose={() => setEditCompany(null)} />
       )}
 
       {viewCompany && (() => {
-        const c = viewCompany as any;
         const s = stats.get(viewCompany.id) || { trips: new CurrencyMap(), paid: new CurrencyMap(), due: new CurrencyMap() };
         const dueSigns = new Set(s.due.entries().map((e) => Math.sign(e.amount)));
         const dueTone: "red" | "default" = dueSigns.size !== 1 ? "default" : dueSigns.has(1) ? "red" : "default";
         return (
           <EntityProfileModal
-            open={!!viewCompany}
-            onClose={() => setViewCompany(null)}
+            open
+            onClose={() => setViewCompanyId(null)}
             titlePrefix="ملف الشركة"
             name={viewCompany.company_name}
+            status={{ label: viewCompany.status, tone: badgeFor(viewCompany.status) }}
             canEdit={perm.edit}
             editLabel="تعديل بيانات الشركة"
-            onEdit={() => { setEditCompany(viewCompany); setViewCompany(null); }}
+            onEdit={() => { setEditCompany(viewCompany); setViewCompanyId(null); }}
             kpis={[
               { label: "إجمالي الخدمات", value: <CurrencyLines map={s.trips} />, tone: "gold" },
               { label: "إجمالي المدفوعات", value: <CurrencyLines map={s.paid} />, tone: "green" },
@@ -307,7 +310,7 @@ type CompanyLedgerEntry = LedgerRow<CompanyTransaction>;
 function CompanyStatementTab({ companies, txns, initialCompanyId, canExport }: { companies: IssuingCompany[]; txns: CompanyTransaction[]; initialCompanyId: string; canExport: boolean }) {
   const safeCompanies = Array.isArray(companies) ? companies : [];
   const safeTxns = Array.isArray(txns) ? txns : [];
-  const [companyId, setCompanyId] = useState(initialCompanyId || "");
+  const [selectedCompanyId, setCompanyId] = useState(initialCompanyId || "");
   const { rows: liveMerchants } = useLive<Merchant>("merchants");
   const { rows: liveSplits } = useCompleteFinancialTable<{ source_table: string | null; source_id: string | null; transaction_id: string | null; currency: string | null }>("payment_splits");
   const { rows: liveExecutions } = useCompleteFinancialTable<Execution>("executions");
@@ -315,14 +318,16 @@ function CompanyStatementTab({ companies, txns, initialCompanyId, canExport }: {
   const merchants = Array.isArray(liveMerchants) ? liveMerchants : [];
   const merchantName = (mid: string | null | undefined) => mid ? (merchants.find((m) => m.id === mid)?.merchant_name || "") : "";
 
-  const company = safeCompanies.find((c) => c.id === companyId);
+  const company = findActiveCompany(safeCompanies, selectedCompanyId);
+  const companyId = company?.id || "";
+  const unavailableSelection = Boolean(selectedCompanyId && !company);
   const myTxnsAll = useMemo(
     // ملاحظة معمارية: لا نفلتر cancelled_at ولا نُعيد الترتيب هنا —
     // buildCompanyLedgerRows يفعل ذلك داخلياً كمصدر واحد للحقيقة
     // (ترتيب حتمي: date ASC → created_at ASC → id ASC، بحيث يعتمد
     // العرض والرصيد الجاري على تاريخ الحركة الذي أدخله المستخدم).
-    () => safeTxns.filter((t) => !companyId || t.company_id === companyId),
-    [safeTxns, companyId],
+    () => unavailableSelection ? [] : safeTxns.filter((t) => !companyId || t.company_id === companyId),
+    [safeTxns, companyId, unavailableSelection],
   );
 
   const splitCurrencyByTxnId = useMemo(
@@ -486,8 +491,8 @@ function CompanyStatementTab({ companies, txns, initialCompanyId, canExport }: {
   });
 
   useRegisterStatementCapture(
-    () => ({ data: buildData(), whatsapp: (company as any)?.whatsapp || null, contextId: company?.id || null }),
-    [company, displayRows, byCurrency, accountStatus, filters],
+    unavailableSelection ? null : () => ({ data: buildData(), whatsapp: (company as any)?.whatsapp || null, contextId: company?.id || null }),
+    [company, displayRows, byCurrency, accountStatus, filters, unavailableSelection],
   );
 
   // Render helper (not a nested React component): keeps ColumnFilter mounted while live filtering re-renders the statement.
@@ -515,7 +520,7 @@ function CompanyStatementTab({ companies, txns, initialCompanyId, canExport }: {
       <div className="card-body">
         <div className="form-grid" style={{ marginBottom: 12 }}>
           <div className="form-group"><label>الشركة الصادرة</label>
-            <SearchableSelect value={companyId} onChange={setCompanyId} options={safeCompanies.map((c) => ({ value: c.id, label: c.company_name }))} placeholder="اختر..." />
+            <SearchableSelect value={selectedCompanyId} onChange={setCompanyId} options={activeCompanyOptions(safeCompanies)} placeholder="اختر..." />
           </div>
         </div>
 
@@ -589,7 +594,7 @@ function EditCompanyModal({ company, onClose }: { company: IssuingCompany; onClo
   const { permissions, isAdmin } = useAuth();
   const canManagePricing = checkPerm(permissions, isAdmin, "service_pricing_manage", "view");
   const canSearchPricing = checkPerm(permissions, isAdmin, "service_price_search", "view");
-  const canSeePricing = canManagePricing || canSearchPricing;
+  const canSeePricing = isActiveCompany(company) && (canManagePricing || canSearchPricing);
   const [activeTab, setActiveTab] = useState<"info" | "pricing">("info");
   const [form, setForm] = useState({
     company_name: company.company_name || "",
@@ -688,7 +693,7 @@ function EditCompanyModal({ company, onClose }: { company: IssuingCompany; onClo
 
 
 
-        {activeTab === "info" && (<div key="tab-info">
+        {(activeTab === "info" || !canSeePricing) && (<div key="tab-info">
         <div className="form-grid">
           <div className="form-group"><label>اسم الشركة</label><input value={form.company_name} onChange={(e) => set("company_name", e.target.value)} /></div>
           <div className="form-group"><label>الهاتف</label><input value={form.phone} onChange={(e) => set("phone", e.target.value)} /></div>
@@ -795,7 +800,7 @@ function CompanyTxnForm({ companies, merchants, agents, onDone }: { companies: I
   );
 
   const save = async () => {
-    if (!form.company_id) return toast.error("اختر الشركة الصادرة");
+    if (!findActiveCompany(companies, form.company_id)) return toast.error(ACTIVE_COMPANY_REQUIRED);
     if (!form.date) return toast.error("التاريخ مطلوب");
 
     const err = validatePaymentSplits(splits);
@@ -1017,7 +1022,7 @@ function CompanyTxnForm({ companies, merchants, agents, onDone }: { companies: I
       <div className="card-header"><div className="card-title">💳 صرف حركة مالية للشركة</div></div>
       <div className="form-grid">
         <div className="form-group"><label>الشركة الصادرة *</label>
-          <SearchableSelect value={form.company_id} onChange={(v) => set("company_id", v)} options={activeOptions(companies, form.company_id, (c: IssuingCompany) => c.company_name)} placeholder="اختر..." />
+          <SearchableSelect value={form.company_id} onChange={(v) => set("company_id", v)} options={activeCompanyOptions(companies)} placeholder="اختر..." />
         </div>
         <div className="form-group"><label>التاريخ *</label>
           <DateInput value={form.date} onChange={(iso) => set("date", iso)} defaultToday />

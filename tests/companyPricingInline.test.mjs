@@ -51,7 +51,12 @@ function setup(seed = [base], page = null) {
   const icons = Object.fromEntries(["Wallet", "Search", "Download", "Plus", "Pencil", "CopyPlus", "Trash2", "Check", "X"].map(k => [k, "icon"]));
   const { CompanyPricingTab } = loadTsModule("src/components/CompanyPricingTab.tsx", {
     react, "react/jsx-runtime": { jsx, jsxs: jsx }, "@/integrations/supabase/client": { supabase },
-    "@/lib/db": { useDropdownOptions: key => options[key] ?? [], useLive: () => ({ rows: [{ id: "c1", company_name: "الأولى" }, { id: "c2", company_name: "الثانية" }] }) },
+    "@/lib/db": { useDropdownOptions: key => options[key] ?? [], useLive: () => ({ rows: [
+      { id: "c1", company_name: "الأولى", status: "نشط" },
+      { id: "c2", company_name: "الثانية", status: "نشط" },
+      { id: "c3", company_name: "شركة سابقة", status: "غير نشط" },
+    ] }) },
+    "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
     "@/components/inputs/NumberInput": { NumberInput: "number-input" }, "@/components/inputs/SearchableSelect": { SearchableSelect: "searchable-select" },
     sonner: { toast: { error: value => messages.push(value), success: value => messages.push(value) } },
     "@/lib/confirm": { confirmDialog: async message => { confirmations.push(message); return confirm; } },
@@ -94,6 +99,16 @@ test("Add creates one editable row inside tbody, with all existing dropdown opti
 test("an empty pricing file shows the new row instead of the empty-state message", async () => {
   const h = setup([]); await h.settle(); await h.action(h.add());
   assert.ok(h.newRow()); assert.equal(h.find("tbody").props.children[1], null);
+});
+
+test("inactive approval companies are absent from the inline editor and cannot be added from a stale draft", async () => {
+  const h = setup([]); await h.settle(); await h.action(h.add());
+  const approval = h.find("select", "جهة الموافقة");
+  assert.deepEqual(h.nodes(approval).filter((node) => node.type === "option").map(({ props }) => props.value), ["", "c2"]);
+  await h.change("جهة الموافقة", "c3");
+  await h.action(h.find("button", "حفظ السعر الجديد"));
+  assert.deepEqual(h.calls, []);
+  assert.ok(h.messages.includes("اختر شركة صادرة نشطة"));
 });
 
 test("a new row stays visible under a filter with no matching results", async () => {

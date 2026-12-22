@@ -6,7 +6,7 @@ import { SearchableSelect } from "@/components/inputs/SearchableSelect";
 import { NumberInput } from "@/components/inputs/NumberInput";
 import { DateInput } from "@/components/inputs/DateInput";
 import { usePersistentState } from "@/hooks/usePersistentState";
-import { ACTIVE_AGENT_REQUIRED, activeAgentOptions, activeOptions, findActiveAgent } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, ACTIVE_COMPANY_REQUIRED, activeAgentOptions, activeCompanyOptions, activeOptions, findActiveAgent, findActiveCompany } from "@/lib/activeFilter";
 import { postMovement } from "@/lib/financialEngine";
 import { confirmFinancialOperation, financialConfirmationToastId, financialOperationFingerprint, getOrCreateFinancialOperationId, FINANCIAL_CONFIRMING_MESSAGE, FINANCIAL_SUCCESS_MESSAGE, isLikelyNetworkError } from "@/lib/financialIdempotency";
 import { logCreate } from "@/lib/financialAudit";
@@ -138,7 +138,9 @@ export function AgentPaymentForm({
     for (const r of validSplits) {
       if (!r.currency) return toast.error("يجب اختيار العملة");
       if (r.source === "merchant" && !r.merchant_id) return toast.error("اختر التاجر لكل سطر تاجر");
-      if (r.source === "issuing_company" && !r.issuing_company_id) return toast.error("اختر الشركة الصادرة للدفع المباشر");
+      if (r.source === "issuing_company" && !findActiveCompany(issuingCompanies, r.issuing_company_id)) {
+        return toast.error(ACTIVE_COMPANY_REQUIRED);
+      }
       if (!r.method) return toast.error("اختر وسيلة الدفع لكل سطر");
       const allowed = methodsForSplit(r).map((m) => m.key);
       if (!allowed.includes(r.method)) return toast.error("وسيلة الدفع غير مفعلة لهذا التاجر");
@@ -459,7 +461,7 @@ export function AgentPaymentForm({
                   <SearchableSelect
                     value={row.issuing_company_id}
                     onChange={(v) => updateSplit(row.uid, { issuing_company_id: v })}
-                    options={activeOptions(issuingCompanies, row.issuing_company_id, (c) => c.company_name)}
+                    options={activeCompanyOptions(issuingCompanies)}
                     placeholder="اختر..."
                   />
                 </div>

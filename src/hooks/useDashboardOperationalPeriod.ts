@@ -1,7 +1,7 @@
 import { useCompleteFinancialTable } from "@/hooks/useCompleteFinancialTables";
 import { useMemo } from "react";
 import { cairoToday } from "@/lib/approvalFines";
-import { isActiveAgent } from "@/lib/activeFilter";
+import { isActiveAgent, isActiveCompany } from "@/lib/activeFilter";
 import {
   txnCollectedAmount,
   useLive,
@@ -108,7 +108,7 @@ export function useDashboardOperationalPeriod(period: SummaryPeriod): DashboardO
       .sort((a, b) => b.collected - a.collected || b.count - a.count)
       .slice(0, 5);
 
-    const companyNames = new Map(companies.map((company) => [company.id, company.company_name]));
+    const companyNames = new Map(companies.filter(isActiveCompany).map((company) => [company.id, company.company_name]));
     const companyStats = new Map<string, { count: number; services: Map<string, number> }>();
     for (const execution of executedRows) {
       const services = Array.isArray(execution.services) ? execution.services : [];
@@ -117,7 +117,7 @@ export function useDashboardOperationalPeriod(period: SummaryPeriod): DashboardO
         const service = rawService as Record<string, unknown>;
         if (service.kind !== "company") continue;
         const companyId = String(service.company_id || "").trim();
-        if (!companyId) continue;
+        if (!companyNames.has(companyId)) continue;
         const count = Math.max(1, Math.round(Number(service.count) || 1));
         const label = String(service.service_type || service.type || service.name || "—").trim() || "—";
         const current = companyStats.get(companyId) || { count: 0, services: new Map<string, number>() };
@@ -138,7 +138,7 @@ export function useDashboardOperationalPeriod(period: SummaryPeriod): DashboardO
         });
         return {
           id,
-          name: companyNames.get(id) || "شركة محذوفة",
+          name: companyNames.get(id) || "—",
           count: value.count,
           topService,
         };

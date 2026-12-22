@@ -127,7 +127,10 @@ test("agent report reads only selected dates and its own dependencies, including
 
 test("company report uses the company ledger and travel-date precedence for the service chart", async () => {
   const h = harness({
-    issuing_companies: [{ id: "company", company_name: "Company" }],
+    issuing_companies: [
+      { id: "company", company_name: "Company", status: "نشط" },
+      { id: "old-company", company_name: "Old Company", status: "غير نشط" },
+    ],
     company_transactions: [{ ...old, id: "older" }, { ...current, id: "current" }],
     executions: [
       { ...old, id: "travel-in-period", travel_date: "2026-11-30", operation_status: "منفذ" },
@@ -137,6 +140,7 @@ test("company report uses the company ledger and travel-date precedence for the 
     payment_splits: [{ ...old, id: "split", source_table: "company_transactions", source_id: "current", currency: "LYD" }],
   });
   const data = await readReportData(h.client, "companies", dates);
+  assert.deepEqual(data.companies.map(({ status }) => status).sort(), ["غير نشط", "نشط"]);
   assert.deepEqual(ids(data.companyTransactions), ["current"]);
   assert.deepEqual(ids(data.executions), ["travel-in-period"]);
   assert.deepEqual(ids(data.paymentSplits), ["split"]);

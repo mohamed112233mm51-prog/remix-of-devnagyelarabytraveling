@@ -20,7 +20,7 @@ import { ColumnVisibility, type ColumnDef } from "@/components/ColumnVisibility"
 import { usePersistentColumnVisibility } from "@/hooks/usePersistentColumnVisibility";
 import { ensureApprovalFines, computeApprovalExpiry, cairoToday } from "@/lib/approvalFines";
 import { usePersistentState } from "@/hooks/usePersistentState";
-import { ACTIVE_AGENT_REQUIRED, activeAgentOptions, findActiveAgent, isActiveAgent } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, ACTIVE_COMPANY_REQUIRED, activeAgentOptions, activeCompanyOptions, findActiveAgent, findActiveCompany, isActiveAgent, isActiveCompany } from "@/lib/activeFilter";
 
 export const Route = createFileRoute("/submissions")({
   component: () => <AppErrorBoundary><SubmissionsPage /></AppErrorBoundary>,
@@ -33,15 +33,20 @@ function SubmissionsPage() {
   const router = useRouter();
   const { rows: submissions } = useCompleteFinancialTable<Submission>("submissions");
   const { rows: agents } = useLive<Agent>("agents");
-  const { rows: companies } = useLive<IssuingCompany>("issuing_companies");
+  const { rows: companies, loading: companiesLoading } = useLive<IssuingCompany>("issuing_companies");
   const APPROVAL_STATUSES = useDropdownOptions("submission_status" as any);
   const OPERATION_STATUSES = useDropdownOptions("operation_status" as any);
   const DEPARTURES = useDropdownOptions("departure_from" as any);
   const SERVICE_KIND_OPTS = useDropdownOptions("service_kind" as any);
   const PASSENGER_TYPES = useDropdownOptions("passenger_type" as any);
-  const activeCompanies = useMemo(() => companies.filter((c) => (c.status || "نشط") === "نشط"), [companies]);
-  const companyName = (id: string | null | undefined, fallback?: string | null) =>
-    (id && companies.find((c) => c.id === id)?.company_name) || fallback || "—";
+  const inactiveCompanyNames = useMemo(() => new Set(
+    companies.filter((company) => !isActiveCompany(company)).map(({ company_name }) => company_name.trim().toLowerCase()),
+  ), [companies]);
+  const companyName = (id: string | null | undefined, fallback?: string | null) => {
+    if (id) return findActiveCompany(companies, id)?.company_name || "—";
+    const legacyName = fallback?.trim();
+    return !companiesLoading && legacyName && !inactiveCompanyNames.has(legacyName.toLowerCase()) ? legacyName : "—";
+  };
 
   const [tab, setTab] = useState<"list" | "add">("list");
   const [editing, setEditing] = useState<Submission | null>(null);
@@ -357,7 +362,6 @@ function SubmissionsPage() {
           serviceKinds={SERVICE_KIND_OPTS}
           passengerTypes={PASSENGER_TYPES}
           companies={companies}
-          activeCompanies={activeCompanies}
           onDone={() => { setTab("list"); setEditing(null); }}
         />
       )}
@@ -366,7 +370,7 @@ function SubmissionsPage() {
 }
 
 function SubmissionForm({
-  editing, agents, statuses, departures, serviceKinds, passengerTypes, companies, activeCompanies, onDone,
+  editing, agents, statuses, departures, serviceKinds, passengerTypes, companies, onDone,
 }: {
   editing: Submission | null;
   agents: Agent[];
@@ -375,7 +379,6 @@ function SubmissionForm({
   serviceKinds: readonly string[];
   passengerTypes: readonly string[];
   companies: IssuingCompany[];
-  activeCompanies: IssuingCompany[];
   onDone: () => void;
 }) {
   const initialServices = Array.isArray(editing?.services) ? editing.services.filter((s): s is string => typeof s === "string") : [];
@@ -405,6 +408,11 @@ function SubmissionForm({
     if (form.agent_id && form.agent_id !== editing?.agent_id && !findActiveAgent(agents, form.agent_id)) {
       return toast.error(ACTIVE_AGENT_REQUIRED);
     }
+    const approvalCompany = findActiveCompany(companies, form.approval_company_id);
+    const sameApprovalCompany = !!editing && form.approval_company_id === (editing.approval_company_id || "");
+    if (form.approval_company_id && !approvalCompany && !sameApprovalCompany) {
+      return toast.error(ACTIVE_COMPANY_REQUIRED);
+    }
     if (form.dob && !isValidDisplayDate(form.dob)) {
       toast.error("تاريخ الميلاد غير صحيح. الصيغة المطلوبة: DD/MM/YYYY");
       return;
@@ -423,9 +431,7 @@ function SubmissionForm({
       submit_date: form.submit_date || null,
       issue_date: form.issue_date || null,
       approval_company_id: form.approval_company_id || null,
-      approval_authority: form.approval_company_id
-        ? (companies.find((c) => c.id === form.approval_company_id)?.company_name || null)
-        : null,
+      approval_authority: approvalCompany?.company_name || (sameApprovalCompany ? editing?.approval_authority : null) || null,
       approval_validity_enabled: !!form.approval_validity_enabled,
       passenger_type: form.passenger_type || null,
       notes: form.notes || null,
@@ -501,12 +507,7 @@ function SubmissionForm({
           <SearchableSelect
             value={form.approval_company_id}
             onChange={(v) => setForm({ ...form, approval_company_id: v })}
-            options={[
-              ...activeCompanies.map((c) => ({ value: c.id, label: c.company_name })),
-              ...(form.approval_company_id && !activeCompanies.find((c) => c.id === form.approval_company_id) && companies.find((c) => c.id === form.approval_company_id)
-                ? [{ value: form.approval_company_id, label: `${companies.find((c) => c.id === form.approval_company_id)!.company_name} (غير نشطة)` }]
-                : []),
-            ]}
+            options={activeCompanyOptions(companies)}
           />
         </Field>
         <Field label="نوع المسافر">

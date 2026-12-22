@@ -260,7 +260,7 @@ test("migration also works on schemas without optional transaction/collection cu
   }
 });
 
-function companyForm(data) {
+function companyForm(data, companyStatus = "نشط") {
   const calls = [], messages = [], cells = [];
   let cursor = 0, done = 0, tree;
   const react = { useMemo: fn => fn(), useState: initial => {
@@ -305,7 +305,7 @@ function companyForm(data) {
   const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : node && typeof node === "object" ? [node, ...nodes(node.props?.children)] : [];
   const render = () => {
     cursor = 0;
-    tree = module.exports.CompanyTxnForm({ companies: [{ id: id(90), company_name: "شركة" }],
+    tree = module.exports.CompanyTxnForm({ companies: [{ id: id(90), company_name: "شركة", status: companyStatus }],
       merchants: [{ id: mid, merchant_name: "تاجر", supports_cash_wallet: true }], agents: [], onDone: () => { done++; } });
   };
   render();
@@ -316,6 +316,13 @@ function companyForm(data) {
     await nodes(tree).find(n => n.props["data-confirm-save"]).props.onClick();
   } };
 }
+
+test("a stale inactive company selection does not post a payment or a merchant mirror", async () => {
+  const form = companyForm(await liveData(), "غير نشط");
+  await form.save(7200);
+  assert.deepEqual(form.calls, []);
+  assert.deepEqual(form.messages, ["اختر شركة صادرة نشطة"]);
+});
 
 test("actual company form passes corrected balance and sends parent plus merchant mirror through one existing engine call", async () => {
   await seed({ transactions: [tx(10)], payment_splits: [insta(30, 10, 10000)] });

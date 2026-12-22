@@ -20,7 +20,11 @@ function setup(search = {}, manage = true) {
     "@/components/AppErrorBoundary": { AppErrorBoundary: "boundary" },
     "@/components/CompanyPricingTab": { CompanyPricingTab: "pricing-editor" },
     "@/components/PriceLookup": { PriceLookup: "lookup" },
-    "@/lib/db": { useLive: () => ({ rows: [{ id: "c1", company_name: "الأولى" }, { id: "c2", company_name: "الثانية" }] }) },
+    "@/lib/db": { useLive: () => ({ rows: [
+      { id: "c1", company_name: "الأولى", status: "نشط" },
+      { id: "c2", company_name: "الثانية", status: "نشط" },
+      { id: "c3", company_name: "شركة سابقة", status: "غير نشط" },
+    ] }) },
     "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
     "@/hooks/useAuth": { useAuth: () => ({ permissions: {}, isAdmin: false }) },
     "@/hooks/usePerm": { checkPerm: (_p, _a, key) => key === "service_price_search" || manage },
@@ -62,4 +66,12 @@ test("changing or clearing company resets the tier URL and editor", () => {
 test("search-only users cannot open the pricing editor through a direct tier link", () => {
   const h = setup({ company: "c1", tier: "B" }, false);
   assert.equal(h.nodes().find(n => n.type === "pricing-editor"), undefined);
+});
+
+test("an inactive company is absent from the pricing selector and its bookmarked tier cannot open", () => {
+  const h = setup({ company: "c3", tier: "B" });
+  assert.equal(h.nodes().some((node) => node.type === "pricing-editor"), false);
+  const selector = h.nodes().find((node) => node.type === "company-select");
+  assert.equal(selector.props.value, "");
+  assert.deepEqual(selector.props.options.map(({ value }) => value), ["c1", "c2"]);
 });

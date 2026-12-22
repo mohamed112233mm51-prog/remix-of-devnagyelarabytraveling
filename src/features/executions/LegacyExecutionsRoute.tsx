@@ -36,7 +36,7 @@ import { useExecutionServicePricing, executionServicesForSave, type ExecutionSer
 import { useAuth } from "@/hooks/useAuth";
 import { canViewProfitPermission, NET_PROFIT_PERMISSION_KEY } from "@/lib/permissionKeys";
 import { usePersistentState } from "@/hooks/usePersistentState";
-import { ACTIVE_AGENT_REQUIRED, activeAgentOptions, activeOptions, findActiveAgent, isActiveAgent } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, ACTIVE_COMPANY_REQUIRED, activeAgentOptions, activeCompanyOptions, findActiveAgent, findActiveCompany, isActiveAgent } from "@/lib/activeFilter";
 import {
   computeExecutionProfitEGP,
   loadCurrencyBuyRows,
@@ -171,9 +171,8 @@ function ExecutionsPage() {
 
   const [tab, setTab] = useState<"list" | "add">(initialPrefill ? "add" : "list");
   const [editing, setEditing] = useState<Execution | null>(initialPrefill);
-  const activeCompanies = useMemo(() => companies.filter((c) => (c.status || "نشط") === "نشط"), [companies]);
   const companyName = (id: string | null | undefined) =>
-    (id && companies.find((c) => c.id === id)?.company_name) || "—";
+    findActiveCompany(companies, id)?.company_name || "—";
   const activeAgentNames = useMemo(() => new Map(
     agents.filter(isActiveAgent).map(({ id, name }) => [id, name]),
   ), [agents]);
@@ -497,7 +496,6 @@ function ExecutionsPage() {
           editing={editing}
           agents={agents}
           companies={companies}
-          activeCompanies={activeCompanies}
           merchants={merchants}
           approvalStatuses={APPROVAL_STATUSES}
           operationStatuses={OPERATION_STATUSES}
@@ -542,12 +540,11 @@ function KpiCard({ icon, label, value, tone, onClick }: { icon: string; label: s
 }
 
 function ExecutionForm({
-  editing, agents, companies, activeCompanies, merchants, approvalStatuses, operationStatuses, departures, destinations, airlines, serviceKinds, passengerTypes, onDone,
+  editing, agents, companies, merchants, approvalStatuses, operationStatuses, departures, destinations, airlines, serviceKinds, passengerTypes, onDone,
 }: {
   editing: Execution | null;
   agents: Agent[];
   companies: IssuingCompany[];
-  activeCompanies: IssuingCompany[];
   merchants: Merchant[];
   approvalStatuses: readonly string[];
   operationStatuses: readonly string[];
@@ -647,6 +644,7 @@ function ExecutionForm({
     return out;
   }, [editing, serviceKinds]);
   const [services, setServices, clearServices] = usePersistentState<ExecutionServiceDraft[]>(`${draftKey}:services`, initialServices);
+  const companyOptions = useMemo(() => activeCompanyOptions(companies), [companies]);
   const pricing = useExecutionServicePricing(form, services, agents, setServices);
   const priceHint = (index: number) => {
     const status = pricing.statuses[index];
@@ -776,6 +774,23 @@ function ExecutionForm({
     if (form.agent_id && (!editing?.id || form.agent_id !== editing.agent_id)
       && !findActiveAgent(agents, form.agent_id)) {
       return toast.error(ACTIVE_AGENT_REQUIRED);
+    }
+    if (form.approval_company_id && (!editing?.id || form.approval_company_id !== editing.approval_company_id)
+      && !findActiveCompany(companies, form.approval_company_id)) {
+      return toast.error(ACTIVE_COMPANY_REQUIRED);
+    }
+    // A historical supplier link can be retained when editing an execution.
+    const savedCompanyUses = new Map<string, number>();
+    for (const service of editing?.id ? initialServices : []) {
+      if (service.kind === "company" && service.company_id) {
+        savedCompanyUses.set(service.company_id, (savedCompanyUses.get(service.company_id) ?? 0) + 1);
+      }
+    }
+    for (const service of services) {
+      if (service.kind !== "company" || !service.company_id || findActiveCompany(companies, service.company_id)) continue;
+      const savedUses = savedCompanyUses.get(service.company_id) ?? 0;
+      if (!savedUses) return toast.error(ACTIVE_COMPANY_REQUIRED);
+      savedCompanyUses.set(service.company_id, savedUses - 1);
     }
     if (saveLock.current) return;
     saveLock.current = true;
@@ -956,14 +971,7 @@ function ExecutionForm({
           <SearchableSelect
             value={form.approval_company_id}
             onChange={(v) => setForm({ ...form, approval_company_id: v })}
-            options={(() => {
-              const opts = activeCompanies.map((c) => ({ value: c.id, label: c.company_name }));
-              if (form.approval_company_id && !activeCompanies.find((c) => c.id === form.approval_company_id)) {
-                const inactive = companies.find((c) => c.id === form.approval_company_id);
-                if (inactive) opts.push({ value: inactive.id, label: `${inactive.company_name} (غير نشطة)` });
-              }
-              return opts;
-            })()}
+            options={companyOptions}
           />
         </Field>
         <Field label="نوع المسافر">
@@ -1009,7 +1017,7 @@ function ExecutionForm({
                     <SearchableSelect
                       value={s.company_id || ""}
                       onChange={(v) => pricing.changeService(i, { company_id: v || null })}
-                      options={activeOptions(companies, s.company_id, (c) => c.company_name)}
+                      options={companyOptions}
                     />
                   </Field>
                   <Field label="نوع الخدمة">

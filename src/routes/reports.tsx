@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { isActiveAgent } from "@/lib/activeFilter";
+import { isActiveAgent, isActiveCompany } from "@/lib/activeFilter";
 import { CASH_BOX_SETTLEMENT_PERMISSION_KEY, usePerm } from "@/hooks/usePerm";
 import { CurrencyLines } from "@/components/CurrencyLines";
 import { CancelTransactionButton } from "@/components/CancelTransactionButton";
@@ -772,7 +772,8 @@ function CompaniesReport({ inRange, data: rd }: SectionProps) {
     }),
     [companies, cTxns, paymentSplits, approvals, predicate],
   );
-  const data = rpt.rows;
+  const activeCompanyIds = useMemo(() => new Set(companies.filter(isActiveCompany).map(({ id }) => id)), [companies]);
+  const data = rpt.rows.filter(({ id }) => activeCompanyIds.has(id));
   const fCT = rpt.filteredTxns;
 
   const monthlyPayments = groupByMonth(fCT, (t) => t.date, (t) => txnCollectedAmount(t));
@@ -856,7 +857,7 @@ function CompaniesReport({ inRange, data: rd }: SectionProps) {
           { label: "إجمالي المدفوعات", value: <CurrencyLines map={rpt.totals.paid} />, tone: "red" },
           { label: "إجمالي قيمة الخدمات", value: <CurrencyLines map={rpt.totals.services} />, tone: "gold" },
           { label: "صافي المستحق", value: <CurrencyLines map={rpt.totals.due} />, tone: "green" },
-          { label: "عدد الشركات", value: fmtNum(companies.length) },
+          { label: "عدد الشركات", value: fmtNum(activeCompanyIds.size) },
           { label: "عدد الحركات", value: fmtNum(rpt.totals.txnCount) },
         ]} />
 

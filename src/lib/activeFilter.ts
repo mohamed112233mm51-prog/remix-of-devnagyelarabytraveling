@@ -1,10 +1,11 @@
-import type { Agent } from "@/lib/db";
+import type { Agent, IssuingCompany } from "@/lib/db";
 
 export type WithStatus = { status?: string | null };
 
 // Agent visibility uses the persisted status. Keep the complete agent table
 // available to accounting and to explicit lookup in the agent directory.
-export const ACTIVE_AGENT_STATUS = "نشط";
+export const ACTIVE_STATUS = "نشط";
+export const ACTIVE_AGENT_STATUS = ACTIVE_STATUS;
 export const ACTIVE_AGENT_REQUIRED = "اختر وكيلًا نشطًا";
 
 export function isActiveAgent(agent?: Pick<Agent, "status"> | null): boolean {
@@ -21,6 +22,24 @@ export function findActiveAgent<T extends Pick<Agent, "id" | "status">>(
 
 export function activeAgentOptions(agents: readonly Pick<Agent, "id" | "name" | "status">[]) {
   return agents.filter(isActiveAgent).map(({ id, name }) => ({ value: id, label: name }));
+}
+
+export const ACTIVE_COMPANY_REQUIRED = "اختر شركة صادرة نشطة";
+
+export function isActiveCompany(company?: Pick<IssuingCompany, "status"> | null): boolean {
+  return company?.status === ACTIVE_STATUS;
+}
+
+export function findActiveCompany<T extends Pick<IssuingCompany, "id" | "status">>(
+  companies: readonly T[],
+  id: string | null | undefined,
+): T | undefined {
+  if (!id) return undefined;
+  return companies.find((company) => company.id === id && isActiveCompany(company));
+}
+
+export function activeCompanyOptions(companies: readonly Pick<IssuingCompany, "id" | "status" | "company_name">[]) {
+  return companies.filter(isActiveCompany).map(({ id, company_name }) => ({ value: id, label: company_name }));
 }
 
 export function isActive(entity?: WithStatus | null): boolean {

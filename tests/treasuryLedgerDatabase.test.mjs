@@ -14,7 +14,7 @@ before(async () => {
     "CREATE TABLE cash_boxes(id uuid PRIMARY KEY,name text,currency text,balance numeric);" +
     "CREATE TABLE payment_splits(id uuid PRIMARY KEY,cash_box_id uuid,amount numeric,currency text,direction text,method text,source_table text,source_id uuid,created_at timestamptz,cancelled_at timestamptz);" +
     "CREATE TABLE agents(id uuid PRIMARY KEY,name text,status text NOT NULL DEFAULT 'نشط'); CREATE TABLE transactions(id uuid PRIMARY KEY,agent_id uuid);" +
-    "CREATE TABLE issuing_companies(id uuid PRIMARY KEY,company_name text); CREATE TABLE company_transactions(id uuid PRIMARY KEY,company_id uuid);" +
+    "CREATE TABLE issuing_companies(id uuid PRIMARY KEY,company_name text,status text NOT NULL DEFAULT 'نشط'); CREATE TABLE company_transactions(id uuid PRIMARY KEY,company_id uuid);" +
     "CREATE TABLE merchants(id uuid PRIMARY KEY,merchant_name text); CREATE TABLE merchant_cash_collections(id uuid PRIMARY KEY,merchant_id uuid);" +
     "CREATE TABLE currency_suppliers(id uuid PRIMARY KEY,name text); CREATE TABLE currency_supplier_transactions(id uuid PRIMARY KEY,supplier_id uuid);" +
     "CREATE TABLE investors(id uuid PRIMARY KEY,investor_name text); CREATE TABLE investor_transactions(id uuid PRIMARY KEY,investor_id uuid);" +
@@ -30,6 +30,9 @@ before(async () => {
   const agentVisibility = migration("20261222090000_hide_inactive_agents_in_treasury_ledger_page.sql");
   await db.exec(agentVisibility);
   await db.exec(agentVisibility);
+  const companyVisibility = migration("20261222173000_hide_inactive_companies_in_treasury_ledger_page.sql");
+  await db.exec(companyVisibility);
+  await db.exec(companyVisibility);
   const ranges = (await db.query("SELECT to_char(now() AT TIME ZONE 'Africa/Cairo','YYYY-MM') AS current,to_char((now() AT TIME ZONE 'Africa/Cairo')-interval '1 month','YYYY-MM') AS previous,to_char((now() AT TIME ZONE 'Africa/Cairo')+interval '1 month','YYYY-MM') AS next")).rows[0];
   ({current,previous,next}=ranges);
 });
@@ -109,6 +112,40 @@ test("deactivation hides a treasury counterparty name and search hit while keepi
   await db.query("UPDATE agents SET status='نشط' WHERE id=$1", [agentId]);
   assert.deepEqual(await page({ search: name }), before);
 });
+test("inactive issuing companies disappear from both treasury name sources while history and balances are retained", async () => {
+  const companyId = id(902);
+  const name = "شركة إصدار سابقة";
+  const activeName = "شركة إصدار أخرى";
+  await box(1, 100);
+  await box(2, -40, "USD");
+  await insert("issuing_companies", { id: companyId, company_name: name });
+  await insert("issuing_companies", { id: id(903), company_name: activeName });
+  await insert("company_transactions", { id: id(10), company_id: companyId });
+  await insert("usd_treasury_transactions", { id: id(11), company_id: companyId });
+  await insert("company_transactions", { id: id(12), company_id: id(903) });
+  await split(10, 90, "in", current, { source_table: "company_transactions" });
+  await split(11, 40, "out", current, { cash_box_id: id(2), currency: "USD", source_table: "usd_treasury_transactions" });
+  await split(12, 10, "in", current, { source_table: "company_transactions" });
+  const options = { ids: [id(1), id(2)] };
+  const before = await page(options);
+  assert.equal((await page({ ...options, search: name })).total, 2);
+  assert.equal((await page({ ...options, search: activeName })).total, 1);
+
+  await db.query("UPDATE issuing_companies SET status = 'غير نشط' WHERE id = $1", [companyId]);
+  assert.equal((await page({ ...options, search: name })).total, 0);
+  assert.equal((await page({ ...options, search: activeName })).total, 1);
+  const hidden = await page(options);
+  assert.equal(hidden.total, before.total);
+  for (const [rowId, label] of [[id(10), "حركة شركة صادرة"], [id(11), "حركة خزينة دولارية"]]) {
+    const original = before.rows.find(({ id }) => id === rowId);
+    const currentRow = hidden.rows.find(({ id }) => id === rowId);
+    assert.equal(original.counterparty, name);
+    assert.deepEqual(currentRow, { ...original, counterparty: label });
+  }
+  await db.query("UPDATE issuing_companies SET status = 'نشط' WHERE id = $1", [companyId]);
+  assert.equal((await page({ ...options, search: name })).total, 2);
+});
+
 test("transfers are two ledger legs but one operation, including destination filter",async()=>{
   await box(1,0);await box(2,10);
   await split(20,10,"out",current,{source_table:"cash_box_transfer",source_id:id(500)});

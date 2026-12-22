@@ -6,7 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { fmtDL } from "@/lib/db";
 import { useAuth } from "@/hooks/useAuth";
 import { checkPerm } from "@/hooks/usePerm";
-import { ACTIVE_AGENT_STATUS } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_STATUS, ACTIVE_STATUS } from "@/lib/activeFilter";
 
 type SearchResult = {
   section: string;
@@ -207,6 +207,7 @@ export function SearchBox() {
         const { data, error } = await supabase
           .from("issuing_companies")
           .select("id,company_name,phone,service_type")
+          .eq("status", ACTIVE_STATUS)
           .or(`${nameOr("company_name")},phone.ilike.${like},service_type.ilike.${like}`)
           .limit(5);
         if (error) throwSearchError("issuing_companies", error);
@@ -283,7 +284,7 @@ export function SearchBox() {
     })();
     // Same for companies (for executions company_name search)
     const matchingCompanyIdsPromise = (async (): Promise<string[]> => {
-      const { data, error } = await supabase.from("issuing_companies").select("id").or(nameOr("company_name")).limit(50);
+      const { data, error } = await supabase.from("issuing_companies").select("id").eq("status", ACTIVE_STATUS).or(nameOr("company_name")).limit(50);
       if (error) {
         try { throwSearchError("issuing_companies:lookup", error); } catch (lookupErr) {
           console.error("[QuickSearch:lookup-error]", { term, source: "issuing_companies", fields: ["company_name"], error: errorDetails(lookupErr) });
@@ -313,7 +314,7 @@ export function SearchBox() {
         const compIds = Array.from(new Set(rows.map((r: any) => r.approval_company_id).filter(Boolean)));
         const [agentsRes, compsRes] = await Promise.all([
           agentIds.length ? supabase.from("agents").select("id,name").eq("status", ACTIVE_AGENT_STATUS).in("id", agentIds) : Promise.resolve({ data: [] as any[] }),
-          compIds.length ? supabase.from("issuing_companies").select("id,company_name").in("id", compIds) : Promise.resolve({ data: [] as any[] }),
+          compIds.length ? supabase.from("issuing_companies").select("id,company_name").eq("status", ACTIVE_STATUS).in("id", compIds) : Promise.resolve({ data: [] as any[] }),
         ]);
         const agentMap = new Map((agentsRes.data || []).map((a: any) => [a.id, a.name]));
         const compMap = new Map((compsRes.data || []).map((c: any) => [c.id, c.company_name]));
@@ -348,7 +349,7 @@ export function SearchBox() {
         const compIds = Array.from(new Set(rows.map((r: any) => r.approval_company_id).filter(Boolean)));
         const [agentsRes, compsRes] = await Promise.all([
           agentIds.length ? supabase.from("agents").select("id,name").eq("status", ACTIVE_AGENT_STATUS).in("id", agentIds) : Promise.resolve({ data: [] as any[] }),
-          compIds.length ? supabase.from("issuing_companies").select("id,company_name").in("id", compIds) : Promise.resolve({ data: [] as any[] }),
+          compIds.length ? supabase.from("issuing_companies").select("id,company_name").eq("status", ACTIVE_STATUS).in("id", compIds) : Promise.resolve({ data: [] as any[] }),
         ]);
         const agentMap = new Map((agentsRes.data || []).map((a: any) => [a.id, a.name]));
         const compMap = new Map((compsRes.data || []).map((c: any) => [c.id, c.company_name]));

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 // SearchableSelect not needed here — native selects suffice for cascading filters.
 import { useLive, type IssuingCompany } from "@/lib/db";
+import { findActiveCompany, isActiveCompany } from "@/lib/activeFilter";
 import type { PricingRule } from "@/lib/pricingMatch";
 import { currencyShortLabel } from "@/lib/pricingMatch";
 import { supabase } from "@/integrations/supabase/client";
@@ -11,6 +12,7 @@ type Mode = "company" | "agent";
 
 const NA = "__na__"; // sentinel for "غير محدد"
 const NA_LABEL = "غير محدد";
+const EMPTY_RULES: PricingRule[] = [];
 
 const FIELDS = [
   "service_type",
@@ -59,16 +61,17 @@ export function PriceLookup(props: {
   // ----- Source rules -----
   // Persist the agent-mode company pick so reopening the lookup restores the
   // previous selection (and therefore the previous filters under that key).
-  const [companyId, setCompanyId, clearStoredCompanyId] = usePersistentState<string>(
+  const [storedCompanyId, setCompanyId, clearStoredCompanyId] = usePersistentState<string>(
     `pricelookup:${mode}:companyId`,
     fixedCompanyId || "",
   );
-  const [internalRules, setInternalRules] = useState<PricingRule[]>([]);
+  const companyId = findActiveCompany(allCompanies, fixedCompanyId ?? storedCompanyId)?.id || "";
+  const [internalRules, setInternalRules] = useState<{ companyId: string; rows: PricingRule[] } | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (externalRules) return; // parent supplies rules
-    if (!companyId) { setInternalRules([]); return; }
+    if (!companyId) { setLoading(false); return; }
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -76,13 +79,14 @@ export function PriceLookup(props: {
         .from("company_pricing_rules" as any)
         .select("*")
         .eq("company_id", companyId);
-      if (!cancelled) setInternalRules(((data || []) as unknown) as PricingRule[]);
+      if (cancelled) return;
+      setInternalRules({ companyId, rows: (data || []) as unknown as PricingRule[] });
       setLoading(false);
     })();
     return () => { cancelled = true; };
   }, [companyId, externalRules]);
 
-  const rawRules: PricingRule[] = externalRules ?? internalRules;
+  const rawRules = !companyId ? EMPTY_RULES : externalRules ?? (internalRules?.companyId === companyId ? internalRules.rows : EMPTY_RULES);
   // Agent mode with a locked tier: include only rules for that tier OR generic rules with no tier.
   const rules: PricingRule[] = useMemo(() => {
     if (mode === "agent" && agentTier) {
@@ -94,6 +98,11 @@ export function PriceLookup(props: {
   // ----- Filters -----
   const persistKey = `pricelookup:${mode}:${fixedCompanyId || companyId || "any"}:${agentTier || "any"}`;
   const [filters, setFilters, clearStoredFilters] = usePersistentState<Filters>(persistKey, emptyFilters());
+  const applicableFilters = useMemo(() => {
+    const id = filters.approval_company_id;
+    return !id || id === NA || findActiveCompany(allCompanies, id)
+      ? filters : { ...filters, approval_company_id: "" };
+  }, [allCompanies, filters]);
 
   // Tier is applied at the source level above; do not also set it as a UI filter.
 
@@ -108,18 +117,18 @@ export function PriceLookup(props: {
   const matches = (r: PricingRule, exclude?: FilterKey) =>
     FIELDS.every((k) => {
       if (k === exclude) return true;
-      const f = filters[k];
+      const f = applicableFilters[k];
       if (!f) return true;
       return fieldVal(r, k) === f;
     });
 
-  const filtered = useMemo(() => rules.filter((r) => matches(r)), [rules, filters]);
+  const filtered = useMemo(() => rules.filter((r) => matches(r)), [rules, applicableFilters]);
 
   useEffect(() => { onFilteredChange?.(filtered); }, [filtered, onFilteredChange]);
 
   const anyFilterSet = FIELDS.some((k) => {
     if (k === "agent_tier" && agentTier) return false;
-    return !!filters[k];
+    return !!applicableFilters[k];
   });
 
   useEffect(() => { onActiveChange?.(anyFilterSet); }, [anyFilterSet, onActiveChange]);
@@ -132,8 +141,7 @@ export function PriceLookup(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
 
-  const companyNameOf = (id?: string | null) =>
-    id ? (allCompanies.find((c) => c.id === id)?.company_name || "—") : "—";
+  const companyNameOf = (id?: string | null) => findActiveCompany(allCompanies, id)?.company_name || "—";
 
   const labelFor = (k: FilterKey, v: string) => {
     if (v === NA) return NA_LABEL;
@@ -145,7 +153,9 @@ export function PriceLookup(props: {
     const seen = new Set<string>();
     for (const r of rules) {
       if (!matches(r, k)) continue;
-      seen.add(fieldVal(r, k));
+      const value = fieldVal(r, k);
+      if (k === "approval_company_id" && value !== NA && !findActiveCompany(allCompanies, value)) continue;
+      seen.add(value);
     }
     return Array.from(seen)
       .map((v) => ({ value: v, label: labelFor(k, v) }))
@@ -158,7 +168,7 @@ export function PriceLookup(props: {
       <div className="form-group">
         <label>{label}</label>
         <select
-          value={filters[k]}
+          value={applicableFilters[k]}
           onChange={(e) => setFilter(k, e.target.value)}
         >
           <option value="">— الكل —</option>
@@ -227,7 +237,7 @@ export function PriceLookup(props: {
               onChange={(e) => setCompanyId(e.target.value)}
             >
               <option value="">—</option>
-              {allCompanies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
+              {allCompanies.filter(isActiveCompany).map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
             </select>
           </div>
         )}

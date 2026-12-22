@@ -8,7 +8,7 @@ import { useLive, type Agent, type Merchant, type IssuingCompany } from "@/lib/d
 import { SearchableSelect } from "@/components/inputs/SearchableSelect";
 import { DateInput } from "@/components/inputs/DateInput";
 import { usePersistentState } from "@/hooks/usePersistentState";
-import { ACTIVE_AGENT_REQUIRED, activeAgentOptions, activeOptions, findActiveAgent } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, ACTIVE_COMPANY_REQUIRED, activeAgentOptions, activeCompanyOptions, activeOptions, findActiveAgent, findActiveCompany } from "@/lib/activeFilter";
 import { postMovement, type MovementSplit } from "@/lib/financialEngine";
 import { confirmFinancialOperation, financialConfirmationToastId, financialOperationFingerprint, getOrCreateFinancialOperationId, FINANCIAL_CONFIRMING_MESSAGE, FINANCIAL_SUCCESS_MESSAGE, isLikelyNetworkError } from "@/lib/financialIdempotency";
 import { buildMerchantCashOutToCompanyCounterpartRows, buildMerchantCashOutToAgentCounterpartRows } from "@/lib/merchantCounterparty";
@@ -313,7 +313,7 @@ export function CompanySupplyForm({ initialCompanyId, onDone }: { initialCompany
   const total = useMemo(() => splits.reduce((s, r) => s + (Number(r.amount) || 0), 0), [splits]);
 
   const save = async () => {
-    if (!companyId) return toast.error("اختر الشركة الصادرة");
+    if (!findActiveCompany(companies, companyId)) return toast.error(ACTIVE_COMPANY_REQUIRED);
     if (!date) return toast.error("التاريخ مطلوب");
     const err = validatePaymentSplits(splits);
     if (err) return toast.error(err);
@@ -414,7 +414,7 @@ export function CompanySupplyForm({ initialCompanyId, onDone }: { initialCompany
       <div className="card-header"><div className="card-title">💰 توريد نقدية من الشركة الصادرة</div></div>
       <div className="form-grid">
         <div className="form-group"><label>الشركة الصادرة *</label>
-          <SearchableSelect value={companyId} onChange={setCompanyId} options={activeOptions(companies, companyId, (c) => c.company_name)} placeholder="اختر..." disabled={!!initialCompanyId} />
+          <SearchableSelect value={companyId} onChange={setCompanyId} options={activeCompanyOptions(companies)} placeholder="اختر..." disabled={!!initialCompanyId} />
         </div>
         <div className="form-group"><label>التاريخ *</label>
           <DateInput value={date} onChange={setDate} defaultToday />

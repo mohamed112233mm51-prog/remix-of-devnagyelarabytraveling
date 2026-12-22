@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useDropdownOptions, useLive, type IssuingCompany } from "@/lib/db";
+import { ACTIVE_COMPANY_REQUIRED, findActiveCompany, isActiveCompany } from "@/lib/activeFilter";
 import { NumberInput } from "@/components/inputs/NumberInput";
 import { SearchableSelect } from "@/components/inputs/SearchableSelect";
 import { toast } from "sonner";
@@ -76,7 +77,7 @@ function CompanyPricingEditor({ companyId, tierPages }: CompanyPricingProps) {
   const passengers = useDropdownOptions("passenger_type" as any);
   const { rows: allCompanies } = useLive<IssuingCompany>("issuing_companies");
   const approvalCompanies = useMemo(
-    () => allCompanies.filter((c) => c.id !== companyId),
+    () => allCompanies.filter((c) => c.id !== companyId && isActiveCompany(c)),
     [allCompanies, companyId],
   );
 
@@ -184,6 +185,10 @@ function CompanyPricingEditor({ companyId, tierPages }: CompanyPricingProps) {
     if (draft.id ? !perm.edit : !perm.create) return toast.error("لا تملك صلاحية الحفظ");
     if (!draft.service_type) return toast.error("اختر الخدمة");
     if (!draft.agent_tier) return toast.error("اختر شريحة الوكيل");
+    if (draft.approval_company_id && !findActiveCompany(approvalCompanies, draft.approval_company_id)
+      && !rules.some((rule) => rule.id === draft.id && rule.approval_company_id === draft.approval_company_id)) {
+      return toast.error(ACTIVE_COMPANY_REQUIRED);
+    }
     savingRef.current = true;
     setSaving(true);
     try {
@@ -571,6 +576,8 @@ function InlinePricingRow(props: InlinePricingRowProps) {
       <td style={cellStyle}>
         <select aria-label="جهة الموافقة" disabled={saving} value={draft.approval_company_id || ""} onChange={(e) => upd({ approval_company_id: e.target.value || null })} style={{ ...nativeSelectStyle, minWidth: 190 }}>
           <option value="">—</option>
+          {draft.approval_company_id && !findActiveCompany(props.approvalCompanies, draft.approval_company_id)
+            && <option value={draft.approval_company_id} disabled>جهة موافقة سابقة</option>}
           {props.approvalCompanies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
         </select>
       </td>
@@ -616,7 +623,7 @@ function ImportFromCompanyModal(props: {
   const [busy, setBusy] = useState(false);
 
   const run = async () => {
-    if (!sourceId) return toast.error("اختر الشركة المصدر");
+    if (!findActiveCompany(props.companies, sourceId)) return toast.error(ACTIVE_COMPANY_REQUIRED);
     setBusy(true);
     try {
       let q = supabase.from("company_pricing_rules" as any).select("*").eq("company_id", sourceId);

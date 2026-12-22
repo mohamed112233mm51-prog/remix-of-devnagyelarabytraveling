@@ -178,7 +178,7 @@ export async function readReportData(
     case "companies": {
       const executionDate = reportDateFilter(dates, "travel_date", "created_at");
       [result.companies, result.companyTransactions, result.executions, result.approvals] = await Promise.all([
-        read<IssuingCompany>("issuing_companies", "id,company_name"),
+        read<IssuingCompany>("issuing_companies", "id,company_name,status"),
         read<CompanyTransaction>("company_transactions", "*", (query) => date(query).is("cancelled_at", null)),
         read<Execution>("executions", executionColumns + ",travel_date",
           (query) => executionDate(query).eq("operation_status", "منفذ")),

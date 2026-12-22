@@ -12,7 +12,7 @@ import {
 import { useMerchantAggregates, useMerchantTotals, summarizeMerchantCollectionsPeriod, summarizeMerchantIncomingPeriod, summarizeMerchantOutgoingPeriod, summarizeMerchantMovementTotals, formatCurrencyMap, CurrencyMap, buildMerchantMovements, buildMerchantMovementInputs } from "@/lib/financialSummary";
 
 import { usePerm } from "@/hooks/usePerm";
-import { activeAgentOptions, findActiveAgent } from "@/lib/activeFilter";
+import { activeAgentOptions, activeCompanyOptions, findActiveAgent, findActiveCompany } from "@/lib/activeFilter";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { usePagination } from "@/hooks/usePagination";
 import { Handshake, ArrowDownCircle, ArrowUpCircle, Banknote, Wallet, UserPlus, Users, Receipt, ArrowDownLeft, ArrowUpRight, ListChecks, FileText, Search, Calendar, Percent, Phone, ArrowUpFromLine } from "lucide-react";
@@ -118,7 +118,7 @@ function MerchantsPage() {
 
 
   const agentName = (id: string) => findActiveAgent(agents, id)?.name || "—";
-  const companyName = (id: string) => companies.find((c) => c.id === id)?.company_name || "—";
+  const companyName = (id: string) => findActiveCompany(companies, id)?.company_name || "—";
 
   return (
     <div className="section active fin-page accounts-page">
@@ -700,7 +700,8 @@ function IncomingTab({ txns, agentName, agents, splits }: { txns: Transaction[];
 }
 
 function OutgoingTab({ txns, companyName, companies }: { txns: CompanyTransaction[]; companyName: (id: string) => string; companies: IssuingCompany[] }) {
-  const [companyId, setCompanyId] = useState("");
+  const [selectedCompanyId, setCompanyId] = useState("");
+  const companyId = findActiveCompany(companies, selectedCompanyId)?.id || "";
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const { rows: merchants } = useLive<Merchant>("merchants");
@@ -714,7 +715,7 @@ function OutgoingTab({ txns, companyName, companies }: { txns: CompanyTransactio
       <div className="card-header"><div className="card-title">⬆️ مدفوعات صادرة لشركات (تاجر الكاش)</div></div>
       <div className="card-body">
         <div className="filter-bar" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
-          <SearchableSelect value={companyId} onChange={setCompanyId} options={companies.map((c) => ({ value: c.id, label: c.company_name }))} placeholder="كل الشركات" />
+          <SearchableSelect value={companyId} onChange={setCompanyId} options={activeCompanyOptions(companies)} placeholder="كل الشركات" />
           <DateInput value={from} onChange={setFrom} placeholder="من" />
           <DateInput value={to} onChange={setTo} placeholder="إلى" />
         </div>
