@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { ReconciliationExecution } from "@/lib/executionTripReconciliation";
+import { ACTIVE_AGENT_STATUS } from "@/lib/activeFilter";
 
 export type TripDateRange = { from: string; to: string };
 export type ReconciliationReferenceLabels = {
@@ -59,7 +60,7 @@ export async function fetchReconciliationReferenceLabels(
       ? supabase.from("issuing_companies").select("id,company_name").in("id", companyIds)
       : Promise.resolve({ data: [], error: null } as any),
     agentIds.length
-      ? supabase.from("agents").select("id,name").in("id", agentIds)
+      ? supabase.from("agents").select("id,name").eq("status", ACTIVE_AGENT_STATUS).in("id", agentIds)
       : Promise.resolve({ data: [], error: null } as any),
   ]);
 

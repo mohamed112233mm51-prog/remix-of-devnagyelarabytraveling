@@ -26,6 +26,7 @@ import { directTransferPaymentLabelFromRow } from "@/lib/directTransferPaymentMe
  */
 
 import { useMemo } from "react";
+import { isActiveAgent } from "@/lib/activeFilter";
 import { useCompleteMerchantFinancialData } from "@/hooks/useCompleteMerchantFinancialData";
 import { computeExecutionSalesEGP, type ExecutionRow } from "./executionProfit";
 import {
@@ -1613,12 +1614,13 @@ export type TopAgentRow = { id: string; name: string; collected: number; count: 
 
 export function computeTopAgentsByCollected(
   txns: Transaction[],
-  agents: Pick<Agent, "id" | "name">[],
+  agents: Pick<Agent, "id" | "name" | "status">[],
   limit = 5,
 ): TopAgentRow[] {
+  const nameOf = new Map(agents.filter(isActiveAgent).map((a) => [a.id, a.name]));
   const byAgent = new Map<string, { collected: number; count: number }>();
   for (const t of txns) {
-    if (!t.agent_id) continue;
+    if (!nameOf.has(t.agent_id)) continue;
     const cur = byAgent.get(t.agent_id) || { collected: 0, count: 0 };
     cur.collected +=
       Number(t.instapay_amount || 0) +
@@ -1628,7 +1630,6 @@ export function computeTopAgentsByCollected(
     cur.count += 1;
     byAgent.set(t.agent_id, cur);
   }
-  const nameOf = new Map(agents.map((a) => [a.id, a.name]));
   return Array.from(byAgent.entries())
     .map(([id, v]) => ({ id, name: nameOf.get(id) || "—", ...v }))
     .sort((a, b) => b.collected - a.collected)

@@ -1,11 +1,27 @@
-// Shared helpers for "نشط/غير نشط" status across core entities
-// (agents, issuing_companies, merchants, currency_suppliers).
-//
-// Dropdown call sites should expose only active rows, but always keep the
-// currently-selected row visible so historical records still render the
-// entity even after it has been deactivated.
+import type { Agent } from "@/lib/db";
 
 export type WithStatus = { status?: string | null };
+
+// Agent visibility uses the persisted status. Keep the complete agent table
+// available to accounting and to explicit lookup in the agent directory.
+export const ACTIVE_AGENT_STATUS = "نشط";
+export const ACTIVE_AGENT_REQUIRED = "اختر وكيلًا نشطًا";
+
+export function isActiveAgent(agent?: Pick<Agent, "status"> | null): boolean {
+  return agent?.status === ACTIVE_AGENT_STATUS;
+}
+
+export function findActiveAgent<T extends Pick<Agent, "id" | "status">>(
+  agents: readonly T[],
+  id: string | null | undefined,
+): T | undefined {
+  if (!id) return undefined;
+  return agents.find((agent) => agent.id === id && isActiveAgent(agent));
+}
+
+export function activeAgentOptions(agents: readonly Pick<Agent, "id" | "name" | "status">[]) {
+  return agents.filter(isActiveAgent).map(({ id, name }) => ({ value: id, label: name }));
+}
 
 export function isActive(entity?: WithStatus | null): boolean {
   if (!entity) return true;

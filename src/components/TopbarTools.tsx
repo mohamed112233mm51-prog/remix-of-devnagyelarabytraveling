@@ -6,6 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { fmtDL } from "@/lib/db";
 import { useAuth } from "@/hooks/useAuth";
 import { checkPerm } from "@/hooks/usePerm";
+import { ACTIVE_AGENT_STATUS } from "@/lib/activeFilter";
 
 type SearchResult = {
   section: string;
@@ -145,9 +146,10 @@ export function SearchBox() {
 
   useEffect(() => {
     const term = dq.trim();
-    if (term.length < 2) {
+    if (!open || term.length < 2) {
       setResults([]);
       setError(null);
+      setLoading(false);
       return;
     }
     let cancelled = false;
@@ -185,6 +187,7 @@ export function SearchBox() {
         const { data, error } = await supabase
           .from("agents")
           .select("id,name,phone,governorate")
+          .eq("status", ACTIVE_AGENT_STATUS)
           .or(`${nameOr("name")},phone.ilike.${like},governorate.ilike.${like}`)
           .limit(5);
         if (error) throwSearchError("agents", error);
@@ -268,7 +271,8 @@ export function SearchBox() {
     // Pre-resolve agent IDs whose name matches the search (so traveler search
     // also surfaces records via "agent_name")
     const matchingAgentIdsPromise = (async (): Promise<string[]> => {
-      const { data, error } = await supabase.from("agents").select("id").or(nameOr("name")).limit(50);
+      const { data, error } = await supabase.from("agents").select("id")
+        .eq("status", ACTIVE_AGENT_STATUS).or(nameOr("name")).limit(50);
       if (error) {
         try { throwSearchError("agents:lookup", error); } catch (lookupErr) {
           console.error("[QuickSearch:lookup-error]", { term, source: "agents", fields: ["name"], error: errorDetails(lookupErr) });
@@ -308,7 +312,7 @@ export function SearchBox() {
         const agentIds = Array.from(new Set(rows.map((r: any) => r.agent_id).filter(Boolean)));
         const compIds = Array.from(new Set(rows.map((r: any) => r.approval_company_id).filter(Boolean)));
         const [agentsRes, compsRes] = await Promise.all([
-          agentIds.length ? supabase.from("agents").select("id,name").in("id", agentIds) : Promise.resolve({ data: [] as any[] }),
+          agentIds.length ? supabase.from("agents").select("id,name").eq("status", ACTIVE_AGENT_STATUS).in("id", agentIds) : Promise.resolve({ data: [] as any[] }),
           compIds.length ? supabase.from("issuing_companies").select("id,company_name").in("id", compIds) : Promise.resolve({ data: [] as any[] }),
         ]);
         const agentMap = new Map((agentsRes.data || []).map((a: any) => [a.id, a.name]));
@@ -343,7 +347,7 @@ export function SearchBox() {
         const agentIds = Array.from(new Set(rows.map((r: any) => r.agent_id).filter(Boolean)));
         const compIds = Array.from(new Set(rows.map((r: any) => r.approval_company_id).filter(Boolean)));
         const [agentsRes, compsRes] = await Promise.all([
-          agentIds.length ? supabase.from("agents").select("id,name").in("id", agentIds) : Promise.resolve({ data: [] as any[] }),
+          agentIds.length ? supabase.from("agents").select("id,name").eq("status", ACTIVE_AGENT_STATUS).in("id", agentIds) : Promise.resolve({ data: [] as any[] }),
           compIds.length ? supabase.from("issuing_companies").select("id,company_name").in("id", compIds) : Promise.resolve({ data: [] as any[] }),
         ]);
         const agentMap = new Map((agentsRes.data || []).map((a: any) => [a.id, a.name]));
@@ -386,7 +390,7 @@ export function SearchBox() {
     return () => {
       cancelled = true;
     };
-  }, [dq, allowed]);
+  }, [dq, allowed, open]);
 
   const showDropdown = open && q.trim().length >= 2;
 

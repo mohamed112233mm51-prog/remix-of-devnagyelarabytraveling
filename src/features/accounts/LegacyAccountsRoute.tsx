@@ -19,6 +19,7 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { usePagination } from "@/hooks/usePagination";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { usePersistentState } from "@/hooks/usePersistentState";
+import { isActiveAgent } from "@/lib/activeFilter";
 
 import { AgentLedger } from "@/components/AgentLedger";
 import { AgentPaymentForm } from "@/components/AgentPaymentForm";
@@ -48,7 +49,7 @@ function AccountsPage() {
   const [search, setSearch] = useState("");
   const [statementAgentId, setStatementAgentId] = useState<string>("");
   const [editAgent, setEditAgent] = useState<Agent | null>(null);
-  const [viewAgent, setViewAgent] = useState<Agent | null>(null);
+  const [viewAgentId, setViewAgentId] = useState<string | null>(null);
   const [showAgentLookup, setShowAgentLookup] = useState(false);
 
 
@@ -76,8 +77,9 @@ function AccountsPage() {
   const debouncedSearch = useDebouncedValue(searchTerm, 250);
   const query = searchTerm ? debouncedSearch : "";
   const filtered = useMemo(() => agents.filter((a) =>
-    query ? a.name.toLowerCase().includes(query) : a.status === "نشط",
+    query ? a.name.toLowerCase().includes(query) : isActiveAgent(a),
   ), [agents, query]);
+  const viewAgent = viewAgentId ? filtered.find((agent) => agent.id === viewAgentId) : undefined;
 
   const { pageRows, Controls, page, pageSize, setPage } = usePagination(filtered, 50);
 
@@ -190,7 +192,7 @@ function AccountsPage() {
                       const idx = page * pageSize + i;
                       const s = stats.get(a.id) || { trips: new CurrencyMap(), paid: new CurrencyMap(), due: new CurrencyMap() };
                       return (
-                        <tr key={a.id} onClick={() => setViewAgent(a)} style={{ cursor: "pointer" }}>
+                        <tr key={a.id} onClick={() => setViewAgentId(a.id)} style={{ cursor: "pointer" }}>
                           <td data-label="#">{idx + 1}</td>
                           <td className="bold" data-label="الاسم">{a.name}</td>
                           <td data-label="الرقم القومي">{a.national_id || "—"}</td>
@@ -233,6 +235,7 @@ function AccountsPage() {
 
       {viewAgent && (() => {
         const a = viewAgent as any;
+        const canLookupAgentPrice = canSearchPricing && isActiveAgent(viewAgent);
         const s = stats.get(viewAgent.id) || { trips: new CurrencyMap(), paid: new CurrencyMap(), due: new CurrencyMap() };
         // لون "الصافي المستحق" — إذا كانت كل العملات موجبة نستخدم لوناً واحداً، وإلا لون محايد.
         const dueSigns = new Set(s.due.entries().map((e) => Math.sign(e.amount)));
@@ -240,14 +243,14 @@ function AccountsPage() {
         return (
           <EntityProfileModal
             open={!!viewAgent}
-            onClose={() => { setViewAgent(null); setShowAgentLookup(false); }}
+            onClose={() => { setViewAgentId(null); setShowAgentLookup(false); }}
             titlePrefix="ملف الوكيل"
 
             name={viewAgent.name}
             status={{ label: viewAgent.status || "—", tone: badgeFor(viewAgent.status) }}
             canEdit={perm.edit}
             editLabel="تعديل بيانات الوكيل"
-            onEdit={() => { setEditAgent(viewAgent); setViewAgent(null); }}
+            onEdit={() => { setEditAgent(viewAgent); setViewAgentId(null); }}
             kpis={[
               { label: "قيمة الرحلات", value: <CurrencyLines map={s.trips} />, tone: "gold" },
               { label: "إجمالي المدفوعات", value: <CurrencyLines map={s.paid} />, tone: "green" },
@@ -263,7 +266,7 @@ function AccountsPage() {
               { label: "شريحة الوكيل", value: a.tier || "—" },
             ]}
             headerActions={
-              canSearchPricing ? (
+              canLookupAgentPrice ? (
                 <button
                   type="button"
                   className={`btn btn-outline${showAgentLookup ? " active" : ""}`}
@@ -277,7 +280,7 @@ function AccountsPage() {
               ) : null
             }
             extraContent={
-              canSearchPricing && showAgentLookup ? (
+              canLookupAgentPrice && showAgentLookup ? (
                 <PriceLookup mode="agent" agentTier={a.tier || undefined} />
               ) : null
             }

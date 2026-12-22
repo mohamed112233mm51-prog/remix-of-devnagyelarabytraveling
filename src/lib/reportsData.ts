@@ -166,7 +166,7 @@ export async function readReportData(
       const txnDate = reportDateFilter(dates, "date", "created_at");
       const executionDate = reportDateFilter(dates, "financial_posting_date", "created_at");
       [result.agents, result.transactions, result.executions, result.approvals] = await Promise.all([
-        read<Agent>("agents", "id,name"),
+        read<Agent>("agents", "id,name,status"),
         read<Transaction>("transactions", "*", (query) => txnDate(query).is("cancelled_at", null)),
         read<Execution>("executions", executionColumns + ",financial_posting_date",
           (query) => executionDate(query).eq("operation_status", "منفذ")),

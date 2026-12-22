@@ -19,7 +19,7 @@ const columnFilter = loadTsModule("src/components/ColumnFilter.tsx", {
   ...reactDeps, "react-dom": {}, "lucide-react": {},
 });
 
-function renderList(preferences) {
+function renderList(preferences, agent) {
   const row = {
     id: "execution", passenger_name: "مسافر", services: [],
     created_at: "2026-12-03T13:27:49.401+00:00",
@@ -27,6 +27,7 @@ function renderList(preferences) {
     financial_posting_date: "2026-12-05",
     travel_date: "2026-12-10",
     status: "سريع", operation_status: "منفذ",
+    agent_id: agent?.id || null,
   };
   const persistentVisibility = loadTsModule("src/hooks/usePersistentColumnVisibility.ts", {
     react,
@@ -39,10 +40,14 @@ function renderList(preferences) {
     "@tanstack/react-router": { createFileRoute: () => (options) => ({ options }) },
     "@/hooks/usePerm": { usePerm: () => ({}) },
     "@/hooks/useCompleteFinancialTables": { useCompleteFinancialTable: () => ({ rows: [row] }) },
-    "@/lib/db": { useLive: () => ({ rows: [] }), useDropdownOptions: () => [] },
+    "@/lib/db": {
+      useLive: (table) => ({ rows: table === "agents" && agent ? [agent] : [] }),
+      useDropdownOptions: () => [],
+    },
     "@/hooks/usePagination": loadTsModule("src/hooks/usePagination.tsx", reactDeps),
     "@/components/AppErrorBoundary": { AppErrorBoundary: ({ children }) => children },
     "@/lib/dateFormat": loadTsModule("src/lib/dateFormat.ts"),
+    "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
     "@/lib/absentApproval": loadTsModule("src/lib/absentApproval.ts"),
     "@/lib/approvalFines": { cairoToday: () => "2026-12-06" },
     "@/components/ColumnFilter": { ...columnFilter, ColumnFilter: () => null },
@@ -72,4 +77,15 @@ test("the creation date follows the existing column visibility in the table and 
   assert.deepEqual(headers.slice(-2), ["صلاحية الموافقة", "إجراءات"]);
   assert.equal(cells.includes("03/12/2026"), false);
   assert.equal(exportData.columns.some(({ key }) => key === "created_at"), false);
+});
+
+test("execution history and exports keep the row and hide its inactive agent name", () => {
+  const agent = { id: "agent", name: "وكيل معروف", status: "نشط" };
+  const before = renderList(undefined, agent);
+  assert.equal(before.cells[before.headers.indexOf("الوكيل")], agent.name);
+  assert.equal(before.exportData.rows[0].agent, agent.name);
+
+  const after = renderList(undefined, { ...agent, status: "غير نشط" });
+  assert.equal(after.cells[after.headers.indexOf("الوكيل")], "—");
+  assert.deepEqual(after.exportData.rows, [{ ...before.exportData.rows[0], agent: "—" }]);
 });

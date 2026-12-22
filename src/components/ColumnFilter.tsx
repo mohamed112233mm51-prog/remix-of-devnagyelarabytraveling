@@ -67,6 +67,15 @@ export function sanitizeFilterMap<T extends Record<string, ColumnFilterState>>(v
   return next as T;
 }
 
+export function restrictMultiSelect(
+  state: ColumnFilterState,
+  options: Iterable<string>,
+): ColumnFilterState {
+  if (state.type !== "multiSelect" || !state.selected.length) return state;
+  const allowed = new Set(Array.from(options, normalizeMultiSelectValue));
+  return { ...state, selected: state.selected.filter((value) => allowed.has(value)) };
+}
+
 export function isFilterActive(s: ColumnFilterState | undefined): boolean {
   if (!s) return false;
   s = sanitizeColumnFilterState(s);

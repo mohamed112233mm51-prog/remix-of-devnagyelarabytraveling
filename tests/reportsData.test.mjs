@@ -89,11 +89,11 @@ const ids = rows => rows.map(row => row.id);
 
 test("agent report reads only selected dates and its own dependencies, including legacy currency references", async () => {
   const h = harness({
-    agents: [{ id: "a", name: "Agent" }],
+    agents: [{ id: "a", name: "Agent", status: "نشط" }, { id: "inactive-agent", name: "Inactive", status: "غير نشط" }],
     transactions: [
       ...Array.from({ length: 1500 }, (_, i) => ({ ...old, id: `history-${i}` })),
       { ...current, id: "active", agent_id: "a" },
-      { ...current, id: "fallback", date: null, agent_id: "a" },
+      { ...current, id: "fallback", date: null, agent_id: "inactive-agent" },
       { ...current, id: "cancelled", cancelled_at: current.created_at },
       { ...current, id: "not-visible", rls_visible: false },
     ],
@@ -117,10 +117,12 @@ test("agent report reads only selected dates and its own dependencies, including
   const data = await readReportData(h.client, "agents", dates);
   assert.deepEqual(new Set(h.calls.map(call => call.table)), new Set(REPORT_TABLES.agents));
   assert.deepEqual(ids(data.transactions), ["active", "fallback"]);
+  assert.equal(data.agents.find(({ id }) => id === "inactive-agent").status, "غير نشط");
+  assert.equal(data.transactions.find(({ id }) => id === "fallback").agent_id, "inactive-agent");
   assert.deepEqual(ids(data.executions), ["posted-in-period", "legacy"]);
   assert.deepEqual(ids(data.approvals), ["issued-in-period"]);
   assert.deepEqual(data.paymentSplits.map(row => [row.id, row.currency]), [["current-split", "USD"], ["legacy-split", "LYD"]]);
-  assert.equal(h.calls.reduce((total, call) => total + call.rows, 0), 8);
+  assert.equal(h.calls.reduce((total, call) => total + call.rows, 0), 9);
 });
 
 test("company report uses the company ledger and travel-date precedence for the service chart", async () => {

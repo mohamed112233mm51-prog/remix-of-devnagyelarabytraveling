@@ -7,6 +7,7 @@ import { useLive, type Agent, type IssuingCompany } from "@/lib/db";
 import { useAuth } from "@/hooks/useAuth";
 import { checkPerm } from "@/hooks/usePerm";
 import { SearchableSelect } from "@/components/inputs/SearchableSelect";
+import { isActiveAgent } from "@/lib/activeFilter";
 import { ShieldAlert, Tag, Search, ChevronLeft } from "lucide-react";
 
 export const Route = createFileRoute("/service-pricing")({
@@ -155,23 +156,22 @@ function ManagePanel() {
 }
 
 function LookupPanel() {
-  const { rows: agents } = useLive<Agent>("agents");
+  const { rows: agents } = useLive<Agent & { tier?: string }>("agents");
   const { rows: companies } = useLive<IssuingCompany>("issuing_companies");
   const [agentId, setAgentId] = useState<string>("");
   const [companyId, setCompanyId] = useState<string>("");
 
-  const agent = useMemo(() => agents.find((a) => a.id === agentId) as any, [agents, agentId]);
-  const tier: string | undefined = agent?.tier || undefined;
+  const activeAgents = useMemo(() => agents.filter(isActiveAgent), [agents]);
+  const agent = activeAgents.find((a) => a.id === agentId);
 
   const agentOptions = useMemo(
     () =>
-      agents
-        .filter((a: any) => ((a.status || "نشط") === "نشط") || a.id === agentId)
+      activeAgents
         .map((a) => ({
           value: a.id,
-          label: `${a.name}${(a as any).tier ? ` — شريحة ${(a as any).tier}` : ""}${((a as any).status || "نشط") !== "نشط" ? " (غير نشط)" : ""}`,
+          label: a.tier ? `${a.name} — شريحة ${a.tier}` : a.name,
         })),
-    [agents, agentId],
+    [activeAgents],
   );
   const companyOptions = useMemo(
     () =>
@@ -195,7 +195,7 @@ function LookupPanel() {
             <div className="form-group">
               <label>الوكيل *</label>
               <SearchableSelect
-                value={agentId}
+                value={agent?.id || ""}
                 onChange={setAgentId}
                 options={agentOptions}
                 placeholder="— اختر الوكيل —"
@@ -214,7 +214,7 @@ function LookupPanel() {
         </div>
       </div>
 
-      {!agentId || !companyId ? (
+      {!agent || !companyId ? (
         <div className="card" style={{ marginTop: 12 }}>
           <div className="card-body">
             <div className="empty" style={{ padding: 32, textAlign: "center", color: "var(--muted)" }}>
@@ -232,7 +232,7 @@ function LookupPanel() {
               key={`${agentId}-${companyId}`}
               mode="agent"
               companyId={companyId}
-              agentTier={tier}
+              agentTier={agent.tier || undefined}
               bare
             />
           </div>

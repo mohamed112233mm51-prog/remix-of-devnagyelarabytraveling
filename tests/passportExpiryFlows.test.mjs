@@ -79,6 +79,7 @@ function bulkHarness({ raw = [scanData()], stored = [], saveError = null } = {})
     "@/hooks/usePerm": { usePerm: () => ({ create: true }) }, "@/lib/passengerClassification": classifier,
     "@/hooks/usePassengerClassification": { usePassengerClassification: () => ({ data: context, getCurrent: async () => context }) },
     "@/lib/executionPassengerIdentity": identity,
+    "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
     "@/lib/db": { useLive: () => ({ rows: [] }), useDropdownOptions: () => [], withSelected: (rows, selected) => selected ? [...rows, selected] : rows, refetchLiveTables: async () => {} },
     "@/lib/dataImport/executionImport": importer,
     sonner: { toast: { error: message => { throw Error(message); }, success() {} } },

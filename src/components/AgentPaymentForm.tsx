@@ -6,7 +6,7 @@ import { SearchableSelect } from "@/components/inputs/SearchableSelect";
 import { NumberInput } from "@/components/inputs/NumberInput";
 import { DateInput } from "@/components/inputs/DateInput";
 import { usePersistentState } from "@/hooks/usePersistentState";
-import { activeOptions } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, activeAgentOptions, activeOptions, findActiveAgent } from "@/lib/activeFilter";
 import { postMovement } from "@/lib/financialEngine";
 import { confirmFinancialOperation, financialConfirmationToastId, financialOperationFingerprint, getOrCreateFinancialOperationId, FINANCIAL_CONFIRMING_MESSAGE, FINANCIAL_SUCCESS_MESSAGE, isLikelyNetworkError } from "@/lib/financialIdempotency";
 import { logCreate } from "@/lib/financialAudit";
@@ -129,7 +129,7 @@ export function AgentPaymentForm({
   );
 
   const save = async () => {
-    if (!form.agent_id) return toast.error("اختر الوكيل");
+    if (!findActiveAgent(agents, form.agent_id)) return toast.error(ACTIVE_AGENT_REQUIRED);
     if (!form.date) return toast.error("التاريخ مطلوب");
 
     const validSplits = splits.filter((r) => Number(r.amount) > 0);
@@ -385,7 +385,7 @@ export function AgentPaymentForm({
           <SearchableSelect
             value={form.agent_id}
             onChange={(v) => set("agent_id", v)}
-            options={activeOptions(agents, form.agent_id, (a) => a.name)}
+            options={activeAgentOptions(agents)}
             disabled={!!lockedAgentId}
             placeholder="اختر..."
           />

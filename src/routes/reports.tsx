@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
+import { isActiveAgent } from "@/lib/activeFilter";
 import { CASH_BOX_SETTLEMENT_PERMISSION_KEY, usePerm } from "@/hooks/usePerm";
 import { CurrencyLines } from "@/components/CurrencyLines";
 import { CancelTransactionButton } from "@/components/CancelTransactionButton";
@@ -585,7 +586,10 @@ function AgentsReport({ inRange, data: rd }: SectionProps) {
     () => computeAgentReport({ agents, transactions: txns, executions, approvals, paymentSplits, predicate }),
     [agents, txns, executions, approvals, paymentSplits, predicate],
   );
-  const data = rpt.rows;
+  const data = useMemo(() => {
+    const activeAgentIds = new Set(agents.filter(isActiveAgent).map(({ id }) => id));
+    return rpt.rows.filter(({ id }) => activeAgentIds.has(id));
+  }, [agents, rpt.rows]);
   const fTxns = rpt.filteredTxns;
   const fExecs = rpt.filteredExecutions;
   const fApp = rpt.filteredApprovals;

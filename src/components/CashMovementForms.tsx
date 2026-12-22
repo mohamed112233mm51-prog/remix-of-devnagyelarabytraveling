@@ -8,7 +8,7 @@ import { useLive, type Agent, type Merchant, type IssuingCompany } from "@/lib/d
 import { SearchableSelect } from "@/components/inputs/SearchableSelect";
 import { DateInput } from "@/components/inputs/DateInput";
 import { usePersistentState } from "@/hooks/usePersistentState";
-import { activeOptions } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, activeAgentOptions, activeOptions, findActiveAgent } from "@/lib/activeFilter";
 import { postMovement, type MovementSplit } from "@/lib/financialEngine";
 import { confirmFinancialOperation, financialConfirmationToastId, financialOperationFingerprint, getOrCreateFinancialOperationId, FINANCIAL_CONFIRMING_MESSAGE, FINANCIAL_SUCCESS_MESSAGE, isLikelyNetworkError } from "@/lib/financialIdempotency";
 import { buildMerchantCashOutToCompanyCounterpartRows, buildMerchantCashOutToAgentCounterpartRows } from "@/lib/merchantCounterparty";
@@ -97,7 +97,7 @@ export function AgentCashOutForm({ initialAgentId, onDone }: { initialAgentId?: 
   const total = useMemo(() => splits.reduce((s, r) => s + (Number(r.amount) || 0), 0), [splits]);
 
   const save = async () => {
-    if (!agentId) return toast.error("اختر الوكيل");
+    if (!findActiveAgent(agents, agentId)) return toast.error(ACTIVE_AGENT_REQUIRED);
     if (!date) return toast.error("التاريخ مطلوب");
     const err = validatePaymentSplits(splits);
     if (err) return toast.error(err);
@@ -163,7 +163,7 @@ export function AgentCashOutForm({ initialAgentId, onDone }: { initialAgentId?: 
       <div className="card-header"><div className="card-title">💸 صرف نقدية للوكيل</div></div>
       <div className="form-grid">
         <div className="form-group"><label>الوكيل *</label>
-          <SearchableSelect value={agentId} onChange={setAgentId} options={activeOptions(agents, agentId, (a) => a.name)} placeholder="اختر..." disabled={!!initialAgentId} />
+          <SearchableSelect value={agentId} onChange={setAgentId} options={activeAgentOptions(agents)} placeholder="اختر..." disabled={!!initialAgentId} />
         </div>
         <div className="form-group"><label>التاريخ *</label>
           <DateInput value={date} onChange={setDate} defaultToday />

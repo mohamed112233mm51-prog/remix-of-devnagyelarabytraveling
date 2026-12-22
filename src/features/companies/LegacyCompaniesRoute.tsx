@@ -73,7 +73,7 @@ const COMPANY_STATEMENT_COLUMNS: ColumnDef[] = [
   { key: "departureDate", label: "تاريخ المغادرة" },
   { key: "actions", label: "إجراءات" },
 ];
-import { activeOptions } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, activeOptions, findActiveAgent } from "@/lib/activeFilter";
 import { NumberInput } from "@/components/inputs/NumberInput";
 import { DateInput } from "@/components/inputs/DateInput";
 import { assertMerchantOutflowsAllowed } from "@/lib/merchantBalanceGuard";
@@ -821,6 +821,7 @@ function CompanyTxnForm({ companies, merchants, agents, onDone }: { companies: I
         return toast.error("الدفع المباشر من الوكيل تسوية مالية فقط؛ اترك العدد والسعر فارغين");
       }
       const direct = directRows[0];
+      if (!findActiveAgent(agents, direct.agent_id)) return toast.error(ACTIVE_AGENT_REQUIRED);
       if (!isDirectTransferPaymentMethod(direct.method)) return toast.error("اختر وسيلة الدفع للتحويل المباشر");
       const amount = Number(direct.amount) || 0;
       const fingerprint = financialOperationFingerprint({

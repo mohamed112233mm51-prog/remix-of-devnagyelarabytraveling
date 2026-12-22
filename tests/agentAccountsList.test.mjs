@@ -43,7 +43,8 @@ function setup(initialAgents) {
     "@tanstack/react-router": { createFileRoute: () => (options) => options },
     "@/integrations/supabase/client": {},
     "@/lib/db": { useLive: (table) => ({ rows: table === "agents" ? agents : [] }), badgeFor: () => "" },
-    "@/lib/financialSummary": { CurrencyMap: class {} },
+    "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
+    "@/lib/financialSummary": { CurrencyMap: class { entries() { return []; } } },
     "@/lib/openingBalance": {},
     "@/components/OpeningEntriesEditor": {},
     "@/components/CurrencyLines": { CurrencyLines: "currency-lines" },
@@ -134,4 +135,14 @@ test("the list follows status updates and shows the appropriate empty state", ()
   page.enterSearch("النيل");
   page.settleSearch();
   assert.deepEqual(page.rows().map((row) => row.key), [active.id]);
+});
+
+test("a profile opened from the default list disappears when its agent becomes inactive", () => {
+  const page = setup([active]);
+  page.rows()[0].props.onClick();
+  assert.equal(page.profile().name, active.name);
+
+  page.replaceAgents([{ ...active, status: "غير نشط" }]);
+  assert.equal(page.profile(), undefined);
+  assert.equal(page.rows().length, 0);
 });

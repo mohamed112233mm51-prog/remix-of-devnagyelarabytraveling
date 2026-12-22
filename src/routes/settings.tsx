@@ -12,7 +12,8 @@ import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { PassengerClassificationSettings } from "@/components/PassengerClassificationSettings";
 import { PASSENGER_MAPPING_KEY } from "@/lib/passengerClassification";
 import { PASSENGER_QUERY_KEY } from "@/hooks/usePassengerClassification";
-import { normalizeDropdownValue, refetchLiveTables, resetLiveTables, VALID_DROPDOWN_CATEGORIES, type DropdownCategory } from "@/lib/db";
+import { normalizeDropdownValue, refetchLiveTables, resetLiveTables, useLive, VALID_DROPDOWN_CATEGORIES, type Agent, type DropdownCategory } from "@/lib/db";
+import { isActiveAgent } from "@/lib/activeFilter";
 import { invalidateBranding, loadBranding, BRAND_NAVY, BRAND_GOLD, BRAND_TEAL, processLogoFile, applyBrandingCssVars } from "@/lib/branding";
 import { withFaviconVersion } from "@/lib/favicon";
 import {
@@ -166,12 +167,9 @@ function SettingsPage() {
   );
 }
 
-function useAgents() {
-  const [agents, setAgents] = useState<{ id: string; name: string }[]>([]);
-  useEffect(() => {
-    supabase.from("agents").select("id, name").order("name").then(({ data }) => setAgents((data ?? []) as any));
-  }, []);
-  return agents;
+function useActiveAgents() {
+  const { rows } = useLive<Agent>("agents");
+  return useMemo(() => rows.filter(isActiveAgent).sort((a, b) => a.name.localeCompare(b.name, "ar")), [rows]);
 }
 
 function UsersTab() {
@@ -429,7 +427,7 @@ function InviteUserTab() {
   const fn = useServerFn(inviteUser);
   const fnDirect = useServerFn(createUserDirect);
   const qc = useQueryClient();
-  const agents = useAgents();
+  const agents = useActiveAgents();
   const [form, setForm] = useState({
     email: "", full_name: "", role: "user" as "admin" | "manager" | "user",
     agent_id: "" as string,
@@ -475,7 +473,8 @@ function InviteUserTab() {
   };
   // If user typed a custom label (not the canonical key), show their text.
   const roleDisplayLabel = roleKey && roleKey !== accessLevel ? (form.role || "").trim() : role.label;
-  const agentName = agents.find((a) => a.id === form.agent_id)?.name;
+  const selectedAgent = agents.find((a) => a.id === form.agent_id);
+  const agentName = selectedAgent?.name;
   const canSubmit = !!form.email.trim() && !!form.full_name.trim() && !busy;
 
   function resetForm() {
@@ -538,7 +537,7 @@ function InviteUserTab() {
             </div>
           </Field>
           <Field label="ربط بوكيل (اختياري)">
-            <select style={inp} value={form.agent_id} onChange={(e) => setForm({ ...form, agent_id: e.target.value })} disabled={busy}>
+            <select style={inp} value={selectedAgent?.id || ""} onChange={(e) => setForm({ ...form, agent_id: e.target.value })} disabled={busy}>
               <option value="">— بدون —</option>
               {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
@@ -587,7 +586,7 @@ function InviteUserTab() {
                   if (directMode) {
                     const res = await fnDirect({ data: {
                       email: form.email.trim(), full_name: form.full_name, role: accessLevel,
-                      agent_id: form.agent_id || null, permissions: form.permissions as any,
+                      agent_id: selectedAgent?.id ?? null, permissions: form.permissions as any,
                       password: customPassword.trim() || undefined,
                     } });
                     toast.success("تم إنشاء المستخدم بنجاح");
@@ -597,7 +596,7 @@ function InviteUserTab() {
                   } else {
                     await fn({ data: {
                       email: form.email.trim(), full_name: form.full_name, role: accessLevel,
-                      agent_id: form.agent_id || null, permissions: form.permissions as any,
+                      agent_id: selectedAgent?.id ?? null, permissions: form.permissions as any,
                       origin: window.location.origin,
                     } });
                     toast.success("تم إرسال الدعوة بنجاح");
@@ -722,7 +721,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function PermsTab() {
   const fn = useServerFn(listUsers);
   const qc = useQueryClient();
-  const agents = useAgents();
+  const agents = useActiveAgents();
   const { data, isLoading, refetch } = useQuery({ queryKey: ["admin-users"], queryFn: () => fn() });
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -976,8 +975,9 @@ function PermsUserCard({ user: u, agents, isOpen, onToggle, onChanged }: {
             </div>
             <div>
               <div style={{ fontSize: 11, fontWeight: 700, color: "#64748B", marginBottom: 4 }}>الوكيل المرتبط</div>
-              <select defaultValue={u.agent_id ?? ""} onChange={async (e) => { await updFn({ data: { id: u.id, agent_id: e.target.value || null } }); toast.success("تم"); onChanged(); }} style={{ ...inp, marginBottom: 0 }}>
+              <select value={u.agent_id ?? ""} onChange={async (e) => { await updFn({ data: { id: u.id, agent_id: e.target.value || null } }); toast.success("تم"); onChanged(); }} style={{ ...inp, marginBottom: 0 }}>
                 <option value="">— بدون وكيل —</option>
+                {u.agent_id && !agents.some((a) => a.id === u.agent_id) && <option value={u.agent_id} disabled>الوكيل المرتبط غير متاح</option>}
                 {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </div>

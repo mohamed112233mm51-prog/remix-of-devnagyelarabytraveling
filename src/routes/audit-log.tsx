@@ -6,6 +6,7 @@ import { checkPerm } from "@/hooks/usePerm";
 import { Modal } from "@/components/Modal";
 import { toast } from "sonner";
 import { fmtCurrency } from "@/lib/db";
+import { ACTIVE_AGENT_STATUS } from "@/lib/activeFilter";
 import { FileClock, Search, Eye, RefreshCcw } from "lucide-react";
 import { ExportButton } from "@/components/ExportButton";
 
@@ -395,7 +396,7 @@ function AuditLogPage() {
   useEffect(() => {
     (async () => {
       const [ag, co, me, su, cb] = await Promise.all([
-        supabase.from("agents").select("id,name"),
+        supabase.from("agents").select("id,name").eq("status", ACTIVE_AGENT_STATUS),
         supabase.from("issuing_companies").select("id,company_name"),
         supabase.from("merchants").select("id,merchant_name"),
         supabase.from("currency_suppliers").select("id,name"),

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { Agent, Merchant } from "@/lib/db";
 import { DIRECT_TRANSFER_PAYMENT_METHODS } from "@/lib/directTransferPaymentMethod";
+import { isActiveAgent } from "@/lib/activeFilter";
 
 /**
  * Reusable multi-row payment widget.
@@ -94,6 +95,7 @@ export function PaymentSplits({
     () => splits.reduce((s, r) => s + (Number(r.amount) || 0), 0),
     [splits],
   );
+  const activeAgents = useMemo(() => agents.filter(isActiveAgent), [agents]);
 
   return (
     <>
@@ -149,16 +151,10 @@ export function PaymentSplits({
               )}
               {String((row as any).source) === "agent" && (
                 <div className="form-group"><label>الوكيل</label>
-                  <select value={row.agent_id} onChange={(e) => update(row.uid, { agent_id: e.target.value })}>
+                  <select value={activeAgents.some((agent) => agent.id === row.agent_id) ? row.agent_id : ""}
+                    onChange={(e) => update(row.uid, { agent_id: e.target.value })}>
                     <option value="" disabled>اختر...</option>
-                    {agents
-                      .filter((a) => ((a as any).status || "نشط") === "نشط" || a.id === row.agent_id)
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                          {((a as any).status || "نشط") !== "نشط" ? " (غير نشط)" : ""}
-                        </option>
-                      ))}
+                    {activeAgents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </select>
                 </div>
               )}

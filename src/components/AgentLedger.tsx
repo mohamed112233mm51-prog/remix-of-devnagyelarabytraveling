@@ -27,6 +27,7 @@ import { cairoToday } from "@/lib/approvalFines";
 import { buildMonthlyLedgerView, currentMonthKey, monthPeriodFor } from "@/lib/monthlyLedger";
 import { MonthPeriodPicker, buildMonthOptions, monthLabel } from "@/components/MonthPeriodPicker";
 import { MonthlyLedgerFooter } from "@/components/MonthlyLedgerFooter";
+import { isActiveAgent } from "@/lib/activeFilter";
 
 const LEDGER_COLUMNS: ColumnDef[] = [
   { key: "n", label: "#" },
@@ -69,9 +70,14 @@ export function AgentLedger({ lockedAgentId, initialAgentId = "", showAgentProfi
   const { paymentSplits: completePaymentSplits } = useCompleteAgentFinancialData();
   const { rows: liveExecutions } = useCompleteFinancialTable<Execution>("executions");
   const absentLookup = useMemo(() => buildAbsentLookup(Array.isArray(liveExecutions) ? liveExecutions : []), [liveExecutions]);
-  const agents = Array.isArray(liveAgents) ? liveAgents : [];
+  const agents = useMemo(
+    () => (Array.isArray(liveAgents) ? liveAgents : []).filter(isActiveAgent),
+    [liveAgents],
+  );
   const merchants = Array.isArray(liveMerchants) ? liveMerchants : [];
-  const [selectedAgentId, setSelectedAgentId] = useState(lockedAgentId || initialAgentId || "");
+  const [requestedAgentId, setRequestedAgentId] = useState(initialAgentId);
+  const agent = agents.find((a) => a.id === (lockedAgentId || requestedAgentId));
+  const selectedAgentId = agent?.id || "";
   const [agentTxns, setAgentTxns] = useState<Transaction[]>([]);
   const [agentTxnsSourceAgentId, setAgentTxnsSourceAgentId] = useState("");
   const [agentTxnsLoading, setAgentTxnsLoading] = useState(false);
@@ -107,8 +113,7 @@ export function AgentLedger({ lockedAgentId, initialAgentId = "", showAgentProfi
   const [visible, setVisible] = usePersistentColumnVisibility("agent-ledger", LEDGER_COLUMNS);
   const isVisible = (k: string) => visible[k] !== false;
 
-  useEffect(() => { if (lockedAgentId) setSelectedAgentId(lockedAgentId); }, [lockedAgentId]);
-  useEffect(() => { if (!lockedAgentId) setSelectedAgentId(initialAgentId || ""); }, [initialAgentId, lockedAgentId]);
+  useEffect(() => { if (!lockedAgentId) setRequestedAgentId(initialAgentId); }, [initialAgentId, lockedAgentId]);
 
   const AGENT_TX_PAGE_SIZE = 1000;
   useEffect(() => {
@@ -178,7 +183,6 @@ export function AgentLedger({ lockedAgentId, initialAgentId = "", showAgentProfi
     };
   }, [selectedAgentId]);
 
-  const agent = agents.find((a) => a.id === selectedAgentId);
   const merchantName = (mid: string | null) => mid ? (merchants.find((m) => m.id === mid)?.merchant_name || "") : "";
 
   useEffect(() => {
@@ -193,7 +197,7 @@ export function AgentLedger({ lockedAgentId, initialAgentId = "", showAgentProfi
   useEffect(() => {
     if (showAgentProfile && !agentsLoading && lockedAgentId && !agent) {
       toast.error("تعذر فتح ملف الوكيل");
-      router.history.back();
+      void router.navigate({ to: "/accounts", replace: true });
     }
   }, [showAgentProfile, agentsLoading, lockedAgentId, agent, router]);
 
@@ -337,7 +341,7 @@ export function AgentLedger({ lockedAgentId, initialAgentId = "", showAgentProfi
   };
 
   useRegisterStatementCapture(
-    () => ({ data: buildExportData(), whatsapp: agent?.whatsapp || null, contextId: agent?.id || null }),
+    agent ? () => ({ data: buildExportData(), whatsapp: agent.whatsapp || null, contextId: agent.id }) : null,
     [agent, displayRows, byCurrency, accountStatus, filters, agentTransactionsReady],
   );
 
@@ -369,7 +373,7 @@ export function AgentLedger({ lockedAgentId, initialAgentId = "", showAgentProfi
               <label>الوكيل</label>
               <SearchableSelect
                 value={selectedAgentId}
-                onChange={setSelectedAgentId}
+                onChange={setRequestedAgentId}
                 options={[...agents]
                   .sort((a, b) => (a.name || "").localeCompare(b.name || "", "ar"))
                   .map((a) => ({ value: a.id, label: a.name }))}

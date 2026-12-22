@@ -1,6 +1,7 @@
 import { useCompleteFinancialTable } from "@/hooks/useCompleteFinancialTables";
 import { useMemo } from "react";
 import { cairoToday } from "@/lib/approvalFines";
+import { isActiveAgent } from "@/lib/activeFilter";
 import {
   txnCollectedAmount,
   useLive,
@@ -84,10 +85,10 @@ export function useDashboardOperationalPeriod(period: SummaryPeriod): DashboardO
       (row) => String(row.operation_status || "").trim() === "منفذ",
     );
 
-    const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
+    const agentNames = new Map(agents.filter(isActiveAgent).map((agent) => [agent.id, agent.name]));
     const agentCollections = new Map<string, { count: number; collected: number }>();
     for (const transaction of transactions) {
-      if ((transaction as any).cancelled_at || !transaction.agent_id) continue;
+      if ((transaction as any).cancelled_at || !agentNames.has(transaction.agent_id)) continue;
       const accountingDate = transaction.date || (transaction as any).created_at || null;
       if (!isDateInSummaryPeriod(accountingDate, period, todayISO)) continue;
       const amount = txnCollectedAmount(transaction);
@@ -100,7 +101,7 @@ export function useDashboardOperationalPeriod(period: SummaryPeriod): DashboardO
     const topAgents = Array.from(agentCollections.entries())
       .map(([id, value]) => ({
         id,
-        name: agentNames.get(id) || "وكيل محذوف",
+        name: agentNames.get(id) || "—",
         count: value.count,
         collected: value.collected,
       }))

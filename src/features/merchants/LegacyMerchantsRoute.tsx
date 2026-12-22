@@ -12,6 +12,7 @@ import {
 import { useMerchantAggregates, useMerchantTotals, summarizeMerchantCollectionsPeriod, summarizeMerchantIncomingPeriod, summarizeMerchantOutgoingPeriod, summarizeMerchantMovementTotals, formatCurrencyMap, CurrencyMap, buildMerchantMovements, buildMerchantMovementInputs } from "@/lib/financialSummary";
 
 import { usePerm } from "@/hooks/usePerm";
+import { activeAgentOptions, findActiveAgent } from "@/lib/activeFilter";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { usePagination } from "@/hooks/usePagination";
 import { Handshake, ArrowDownCircle, ArrowUpCircle, Banknote, Wallet, UserPlus, Users, Receipt, ArrowDownLeft, ArrowUpRight, ListChecks, FileText, Search, Calendar, Percent, Phone, ArrowUpFromLine } from "lucide-react";
@@ -116,7 +117,7 @@ function MerchantsPage() {
   );
 
 
-  const agentName = (id: string) => agents.find((a) => a.id === id)?.name || "—";
+  const agentName = (id: string) => findActiveAgent(agents, id)?.name || "—";
   const companyName = (id: string) => companies.find((c) => c.id === id)?.company_name || "—";
 
   return (
@@ -646,11 +647,12 @@ function IncomingTab({ txns, agentName, agents, splits }: { txns: Transaction[];
   const { rows: merchants } = useLive<Merchant>("merchants");
   const mName = (id: string | null) => id ? (merchants.find((m) => m.id === id)?.merchant_name || "—") : "—";
   const [agentId, setAgentId] = useState("");
+  const activeAgentId = findActiveAgent(agents, agentId)?.id || "";
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const { filtered, totalByCurrency, totalPaidByCurrency, amountsById } = useMemo(
-    () => summarizeMerchantIncomingPeriod(txns, agentId, from, to, splits),
-    [txns, agentId, from, to, splits],
+    () => summarizeMerchantIncomingPeriod(txns, activeAgentId, from, to, splits),
+    [txns, activeAgentId, from, to, splits],
   );
   const rowCurrency = (t: Transaction) =>
     normalizeCurrency((t as any).payment_currency || (t as any).currency || "EGP") as "EGP" | "USD" | "LYD";
@@ -659,7 +661,7 @@ function IncomingTab({ txns, agentName, agents, splits }: { txns: Transaction[];
       <div className="card-header"><div className="card-title">⬇️ مدفوعات واردة من وكلاء (تاجر الكاش)</div></div>
       <div className="card-body">
         <div className="filter-bar" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
-          <SearchableSelect value={agentId} onChange={setAgentId} options={agents.map((a) => ({ value: a.id, label: a.name }))} placeholder="كل الوكلاء" />
+          <SearchableSelect value={activeAgentId} onChange={setAgentId} options={activeAgentOptions(agents)} placeholder="كل الوكلاء" />
           <DateInput value={from} onChange={setFrom} placeholder="من" />
           <DateInput value={to} onChange={setTo} placeholder="إلى" />
         </div>

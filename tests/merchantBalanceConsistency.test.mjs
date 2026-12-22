@@ -280,6 +280,7 @@ function companyForm(data) {
   });
   const widget = loadTsModule("src/components/PaymentSplits.tsx", {
     react, "react/jsx-runtime": { jsx, jsxs: jsx }, "@/lib/directTransferPaymentMethod": {},
+    "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
   });
   const source = read("src/features/companies/LegacyCompaniesRoute.tsx");
   const ast = ts.createSourceFile("form.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

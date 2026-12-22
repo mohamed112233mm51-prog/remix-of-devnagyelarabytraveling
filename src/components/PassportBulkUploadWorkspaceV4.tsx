@@ -13,6 +13,7 @@ import { PassportExpiryNotice } from "@/components/PassportExpiryNotice";
 import { PassportExpirySaveDialog } from "@/components/PassportExpirySaveDialog";
 import { cairoToday } from "@/lib/approvalFines";
 import { DateInput } from "@/components/inputs/DateInput";
+import { findActiveAgent, isActiveAgent } from "@/lib/activeFilter";
 
 const MAX_BATCH_ITEMS = 50;
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
@@ -264,7 +265,8 @@ export function PassportBulkUploadWorkspaceV4() {
   const [common, setCommon] = useState<CommonFields>(EMPTY_COMMON);
   const [passportSaveError, setPassportSaveError] = useState<string | null>(null);
 
-  const activeAgents = useMemo(() => agents.filter((a) => String(a.status || "نشط") === "نشط"), [agents]);
+  const activeAgents = useMemo(() => agents.filter(isActiveAgent), [agents]);
+  const unavailableCommonAgent = Boolean(common.agent_id && !findActiveAgent(agents, common.agent_id));
   const busy = busyMode !== "";
   const selectedRows = rows.filter((r) => r.selected && r.state !== "saved");
   const updateRow = (id: string, patch: Partial<BatchRow>) => { const row = getRowsSnapshot().find(r => r.id === id); updateStoredRow(id, row ? passengerDraftPatch(row, patch, classification.data) : patch); };
@@ -406,6 +408,9 @@ export function PassportBulkUploadWorkspaceV4() {
     const today = cairoToday();
     const expiryError = selected.map(row => passportExpirySaveError(row.passport_expiry_date, today)).find(Boolean);
     if (expiryError) { setPassportSaveError(expiryError); return; }
+    if (selected.some((row) => row.agent_id && !findActiveAgent(agents, row.agent_id))) {
+      return toast.error("راجع اختيار الوكيل في البيانات المشتركة وطبّقه على الصفوف المحددة");
+    }
     if (selected.some((r) => !r.passenger_name.trim())) return toast.error("راجع أسماء المسافرين قبل الحفظ");
     if (selected.some((r) => r.operation_status.trim() === "منفذ")) return toast.error("لا يمكن الحفظ الجماعي بحالة «منفذ» قبل استكمال الخدمات والأسعار");
     if (selected.some((r) => duplicateIds.has(r.id)) && !window.confirm("يوجد رقم جواز أو رقم قومي مكرر. هل تريد الاستمرار؟")) return;
@@ -468,7 +473,13 @@ export function PassportBulkUploadWorkspaceV4() {
     {rows.length > 0 && <div style={{ padding: 12, border: "1px solid #e2e8f0", borderRadius: 12, background: "#fff" }}>
       <div style={{ fontWeight: 900, marginBottom: 10 }}>بيانات مشتركة للمحدد</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(145px,1fr))", gap: 8 }}>
-        <label style={{ fontSize: 11, fontWeight: 800 }}>الوكيل<select style={inputStyle} value={common.agent_id} onChange={(e) => setCommon((v) => ({ ...v, agent_id: e.target.value }))}><option value="">—</option>{activeAgents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+        <label style={{ fontSize: 11, fontWeight: 800 }}>الوكيل
+          <select style={inputStyle} value={common.agent_id} onChange={(e) => setCommon((v) => ({ ...v, agent_id: e.target.value }))}>
+            <option value="">—</option>
+            {unavailableCommonAgent && <option value={common.agent_id} disabled>الوكيل غير متاح</option>}
+            {activeAgents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </label>
         <label style={{ fontSize: 11, fontWeight: 800 }}>حالة الموافقة<select style={inputStyle} value={common.approval_status} onChange={(e) => setCommon((v) => ({ ...v, approval_status: e.target.value }))}><option value="">—</option>{opts(approvalStatuses, common.approval_status)}</select></label>
         <label style={{ fontSize: 11, fontWeight: 800 }}>حالة العملية<select style={inputStyle} value={common.operation_status} onChange={(e) => setCommon((v) => ({ ...v, operation_status: e.target.value }))}><option value="">—</option>{opts(operationStatuses, common.operation_status)}</select></label>
         <label style={{ fontSize: 11, fontWeight: 800 }}>جهة المغادرة<select style={inputStyle} value={common.departure_from} onChange={(e) => setCommon((v) => ({ ...v, departure_from: e.target.value }))}><option value="">—</option>{opts(departures, common.departure_from)}</select></label>

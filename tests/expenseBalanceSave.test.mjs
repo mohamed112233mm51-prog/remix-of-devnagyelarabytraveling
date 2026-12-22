@@ -71,7 +71,10 @@ function formHarness(visibleBalance) {
   });
   const idempotency = loadTsModule("src/lib/financialIdempotency.ts", { "@/integrations/supabase/client": { supabase } });
   const atomic = loadTsModule("src/lib/financialAtomic.ts", { "@/integrations/supabase/client": { supabase }, "@/lib/financialIdempotency": idempotency });
-  const splits = loadTsModule("src/components/PaymentSplits.tsx", { react, "react/jsx-runtime": { jsx, jsxs: jsx }, "@/lib/directTransferPaymentMethod": {} });
+  const splits = loadTsModule("src/components/PaymentSplits.tsx", {
+    react, "react/jsx-runtime": { jsx, jsxs: jsx }, "@/lib/directTransferPaymentMethod": {},
+    "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
+  });
   const source = read("src/features/expenses/LegacyExpensesRoute.tsx");
   const ast = ts.createSourceFile("form.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const deps = Object.fromEntries(ast.statements.filter(ts.isImportDeclaration).map(n => [n.moduleSpecifier.text, {}]));

@@ -53,7 +53,7 @@ function setup(kind, editing, pricingOptions = {}) {
     "@/components/inputs/NumberInput": { NumberInput: "number" },
     "@/components/inputs/DateInput": { DateInput: "date" },
     "@/components/Modal": { Modal: "modal" },
-    "@/lib/activeFilter": { activeOptions: rows => rows },
+    "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
     "@/lib/permissionKeys": { canViewProfitPermission: () => false },
     "@/lib/executionProfit": { loadCurrencyBuyRows: async () => [], aggregateExecutionByCurrency: () => ({ salesByCur: {}, costByCur: {}, profitByCur: {} }), computeExecutionProfitEGP: () => ({ status: "ready", profitEGP: 0, missingCurrencies: [] }) },
     "@/lib/pricingMatch": { currencyShortLabel: () => "ج.م", resolveAgentPrice: async ctx => { priceCalls.push(ctx); return pricingOptions.resolve ? pricingOptions.resolve(ctx) : { rule: null, agentPrice: null }; } },
@@ -188,7 +188,7 @@ test("the old client's established DOB autofill still works while classification
 });
 
 
-const pricingAgents = [{ id: "a1", tier: "A", name: "وكيل" }];
+const pricingAgents = [{ id: "a1", tier: "A", name: "وكيل", status: "نشط" }];
 const priceResult = ctx => ({ rule: { company_price: ctx.passenger_type === "معتمد child_under_12" ? 50 : 100, currency: "USD" }, agentPrice: ctx.passenger_type === "معتمد child_under_12" ? 65 : 120 });
 function priceNumber(h, prefix) {
   const field = h.nodes().find(n => n.type === "field" && n.props.label.startsWith(prefix));
@@ -317,6 +317,24 @@ const savedExecution = () => ({ id: "saved-prices", passenger_name: "مسافر 
   { kind: "company", company_id: "c1", service_type: "تذكرة", count: 2, company_price: 700, company_value: 1400 },
   { kind: "agent", service_type: "تذكرة", count: 2, agent_price: 1350 },
 ] });
+
+test("editing an execution keeps its historical agent link while offering active agents only", async () => {
+  const inactive = { ...pricingAgents[0], status: "غير نشط" };
+  const active = { id: "a2", name: "الوكيل النشط", status: "نشط" };
+  const h = setup("execution", savedExecution(), { agents: [inactive, active] });
+  assert.deepEqual(h.control("الوكيل").props.options, [{ value: active.id, label: active.name }]);
+  await h.change("ملاحظات", "تعديل بيان تاريخي");
+  await h.save();
+  assert.equal(h.calls.find(c => c.method === "postExecutionFinancials").args.executionPatch.agent_id, inactive.id);
+});
+
+test("a stale inactive agent selection cannot create a new execution", async () => {
+  const h = await newExecutionForm({ agents: [{ ...pricingAgents[0], status: "غير نشط" }] });
+  assert.deepEqual(h.control("الوكيل").props.options, []);
+  await h.save();
+  assert.ok(h.messages.includes("اختر وكيلًا نشطًا"));
+  assert.equal(h.calls.some(c => c.method === "postExecutionFinancials"), false);
+});
 
 test("manual buy/sell prices survive all pricing dimensions, failed save and draft restore; draft metadata never reaches the financial gateway", async () => {
   const h = await newExecutionForm({ saveFails: true });

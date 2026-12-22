@@ -21,6 +21,7 @@ function setup(search = {}, manage = true) {
     "@/components/CompanyPricingTab": { CompanyPricingTab: "pricing-editor" },
     "@/components/PriceLookup": { PriceLookup: "lookup" },
     "@/lib/db": { useLive: () => ({ rows: [{ id: "c1", company_name: "الأولى" }, { id: "c2", company_name: "الثانية" }] }) },
+    "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
     "@/hooks/useAuth": { useAuth: () => ({ permissions: {}, isAdmin: false }) },
     "@/hooks/usePerm": { checkPerm: (_p, _a, key) => key === "service_price_search" || manage },
     "@/components/inputs/SearchableSelect": { SearchableSelect: "company-select" },

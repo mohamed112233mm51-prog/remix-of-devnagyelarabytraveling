@@ -1,6 +1,6 @@
 import test, { before, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 const db = new PGlite();
 const id = n => "00000000-0000-4000-8000-" + String(n).padStart(12,"0");
@@ -13,7 +13,7 @@ before(async () => {
     "CREATE FUNCTION public.app_permission_allowed(text,text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT COALESCE(current_setting('test.report_access',true),'true')='true' $$;" +
     "CREATE TABLE cash_boxes(id uuid PRIMARY KEY,name text,currency text,balance numeric);" +
     "CREATE TABLE payment_splits(id uuid PRIMARY KEY,cash_box_id uuid,amount numeric,currency text,direction text,method text,source_table text,source_id uuid,created_at timestamptz,cancelled_at timestamptz);" +
-    "CREATE TABLE agents(id uuid PRIMARY KEY,name text); CREATE TABLE transactions(id uuid PRIMARY KEY,agent_id uuid);" +
+    "CREATE TABLE agents(id uuid PRIMARY KEY,name text,status text NOT NULL DEFAULT 'نشط'); CREATE TABLE transactions(id uuid PRIMARY KEY,agent_id uuid);" +
     "CREATE TABLE issuing_companies(id uuid PRIMARY KEY,company_name text); CREATE TABLE company_transactions(id uuid PRIMARY KEY,company_id uuid);" +
     "CREATE TABLE merchants(id uuid PRIMARY KEY,merchant_name text); CREATE TABLE merchant_cash_collections(id uuid PRIMARY KEY,merchant_id uuid);" +
     "CREATE TABLE currency_suppliers(id uuid PRIMARY KEY,name text); CREATE TABLE currency_supplier_transactions(id uuid PRIMARY KEY,supplier_id uuid);" +
@@ -25,9 +25,11 @@ before(async () => {
     "CREATE POLICY report_boxes ON cash_boxes FOR SELECT TO authenticated USING (id::text<>COALESCE(NULLIF(current_setting('test.hidden_box',true),''),'hidden'));" +
     "GRANT USAGE ON SCHEMA public,auth TO authenticated; GRANT SELECT ON ALL TABLES IN SCHEMA public TO authenticated;"
   );
-  const path = readdirSync(new URL("../supabase/migrations/",import.meta.url)).find(p=>p.endsWith("_treasury_ledger_page.sql"));
-  assert.ok(path,"Migration generated using Supabase CLI");
-  await db.exec(readFileSync(new URL("../supabase/migrations/"+path,import.meta.url),"utf8"));
+  const migration = file => readFileSync(new URL("../supabase/migrations/" + file, import.meta.url), "utf8");
+  await db.exec(migration("20261104144431_treasury_ledger_page.sql"));
+  const agentVisibility = migration("20261222090000_hide_inactive_agents_in_treasury_ledger_page.sql");
+  await db.exec(agentVisibility);
+  await db.exec(agentVisibility);
   const ranges = (await db.query("SELECT to_char(now() AT TIME ZONE 'Africa/Cairo','YYYY-MM') AS current,to_char((now() AT TIME ZONE 'Africa/Cairo')-interval '1 month','YYYY-MM') AS previous,to_char((now() AT TIME ZONE 'Africa/Cairo')+interval '1 month','YYYY-MM') AS next")).rows[0];
   ({current,previous,next}=ranges);
 });
@@ -87,6 +89,25 @@ test("party-name search happens across the selected period before page slicing",
   const result=await page({search:"عميل بحث مميز"});
   assert.equal(result.total,1);assert.equal(result.rows[0].id,id(101));assert.equal(result.rows[0].counterparty,"عميل بحث مميز");
   assert.equal((await page({search:"%_'; DROP TABLE payment_splits; --"})).total,0);
+});
+test("deactivation hides a treasury counterparty name and search hit while keeping the same cash movement and balance", async () => {
+  const agentId = id(900);
+  const name = "وكيل سابق مميز";
+  await box(1, 100);
+  await insert("agents", { id: agentId, name });
+  await insert("transactions", { id: id(10), agent_id: agentId });
+  await split(10, 100, "in", current);
+  const before = await page({ search: name });
+  assert.equal(before.rows[0].counterparty, name);
+
+  await db.query("UPDATE agents SET status='غير نشط' WHERE id=$1", [agentId]);
+  const hidden = await page();
+  assert.equal(hidden.total, 1);
+  assert.deepEqual(hidden.rows[0], { ...before.rows[0], counterparty: "حركة وكيل" });
+  assert.equal((await page({ search: name })).total, 0);
+
+  await db.query("UPDATE agents SET status='نشط' WHERE id=$1", [agentId]);
+  assert.deepEqual(await page({ search: name }), before);
 });
 test("transfers are two ledger legs but one operation, including destination filter",async()=>{
   await box(1,0);await box(2,10);

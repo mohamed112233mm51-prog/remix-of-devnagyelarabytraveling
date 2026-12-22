@@ -7,7 +7,7 @@
 //   - المدين     = نفس صفوف كشف حساب الوكيل (`buildAgentLedgerRows`).
 //   - الدائن     = نفس صفوف كشف حساب الوكيل (`buildAgentLedgerRows`).
 //   - المستحق    = المدين − الدائن لكل عملة على حدة.
-//   - عدد الوكلاء = بطاقات الوكلاء الموجودة حالياً فقط.
+//   - عدد الوكلاء = بطاقات الوكلاء النشطين.
 //
 // مهم: الإجماليات المالية لا تعتمد على بقاء بطاقة الوكيل. إذا حُذفت البطاقة
 // وظلت حركات مالية تاريخية في transactions، تظل هذه الحركات داخلة في
@@ -17,6 +17,7 @@ import { useMemo } from "react";
 import { useLive, type Agent } from "@/lib/db";
 import { CurrencyMap } from "@/lib/financialSummary";
 import { useCompleteAgentsSummary } from "@/hooks/useCompleteAgentsSummary";
+import { isActiveAgent } from "@/lib/activeFilter";
 
 export type AgentAccountTotals = {
   agentCount: number;
@@ -28,6 +29,7 @@ export type AgentAccountTotals = {
 export function useAgentAccountTotals(): AgentAccountTotals {
   const summaries = useCompleteAgentsSummary();
   const { rows: agents } = useLive<Agent>("agents");
+  const agentCount = agents.filter(isActiveAgent).length;
 
   return useMemo(() => {
     const services = new CurrencyMap();
@@ -41,10 +43,10 @@ export function useAgentAccountTotals(): AgentAccountTotals {
     }
 
     return {
-      agentCount: agents.length,
+      agentCount,
       services,
       payments,
       due,
     };
-  }, [summaries, agents.length]);
+  }, [summaries, agentCount]);
 }

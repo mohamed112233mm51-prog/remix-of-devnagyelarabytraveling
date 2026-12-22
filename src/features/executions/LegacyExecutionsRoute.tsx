@@ -36,7 +36,7 @@ import { useExecutionServicePricing, executionServicesForSave, type ExecutionSer
 import { useAuth } from "@/hooks/useAuth";
 import { canViewProfitPermission, NET_PROFIT_PERMISSION_KEY } from "@/lib/permissionKeys";
 import { usePersistentState } from "@/hooks/usePersistentState";
-import { activeOptions } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, activeAgentOptions, activeOptions, findActiveAgent, isActiveAgent } from "@/lib/activeFilter";
 import {
   computeExecutionProfitEGP,
   loadCurrencyBuyRows,
@@ -174,7 +174,10 @@ function ExecutionsPage() {
   const activeCompanies = useMemo(() => companies.filter((c) => (c.status || "نشط") === "نشط"), [companies]);
   const companyName = (id: string | null | undefined) =>
     (id && companies.find((c) => c.id === id)?.company_name) || "—";
-  const agentName = (id: string | null) => agents.find((a) => a.id === id)?.name || "—";
+  const activeAgentNames = useMemo(() => new Map(
+    agents.filter(isActiveAgent).map(({ id, name }) => [id, name]),
+  ), [agents]);
+  const agentName = (id: string | null) => (id && activeAgentNames.get(id)) || "—";
 
   // Clear the prefill key only after both StrictMode mounts have read it.
   useEffect(() => {
@@ -252,6 +255,7 @@ function ExecutionsPage() {
   const setF = (k: string, s: CF.ColumnFilterState) => setFilters((p) => CF.sanitizeFilterMap({ ...p, [k]: s }, initialFilters()));
   const resetAll = () => setFilters(initialFilters());
   const safeFilters = CF.sanitizeFilterMap(filters, initialFilters());
+  safeFilters.agent = CF.restrictMultiSelect(safeFilters.agent, ["—", ...activeAgentNames.values()]);
   const anyActive = Object.values(safeFilters).some(CF.isFilterActive);
 
   const [visible, setVisible] = usePersistentColumnVisibility("executions", EXECUTION_COLUMNS);
@@ -769,6 +773,10 @@ function ExecutionForm({
     const expiryError = passportExpirySaveError(form.passport_expiry_date, cairoToday());
     if (expiryError) { setPassportSaveError(expiryError); return; }
     if (pricing.pending) { toast.error("انتظر اكتمال تحديث أسعار الخدمات"); return; }
+    if (form.agent_id && (!editing?.id || form.agent_id !== editing.agent_id)
+      && !findActiveAgent(agents, form.agent_id)) {
+      return toast.error(ACTIVE_AGENT_REQUIRED);
+    }
     if (saveLock.current) return;
     saveLock.current = true;
     try {
@@ -899,7 +907,8 @@ function ExecutionForm({
           <SearchableSelect
             value={form.agent_id}
             onChange={(v) => setForm({ ...form, agent_id: v })}
-            options={activeOptions(agents, form.agent_id, (a) => a.name)}
+            options={activeAgentOptions(agents)}
+            placeholder={form.agent_id ? "الوكيل غير متاح" : undefined}
           />
         </Field>
         <Field label="حالة الموافقة">

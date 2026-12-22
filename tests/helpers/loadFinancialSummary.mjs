@@ -14,5 +14,6 @@ export function loadFinancialSummary(db) {
   });
   return loadTsModule("src/lib/financialSummary.ts", {
     ...deps, "@/lib/db": db, "./dashboardCollections": collections,
+    "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
   });
 }

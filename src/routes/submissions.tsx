@@ -20,7 +20,7 @@ import { ColumnVisibility, type ColumnDef } from "@/components/ColumnVisibility"
 import { usePersistentColumnVisibility } from "@/hooks/usePersistentColumnVisibility";
 import { ensureApprovalFines, computeApprovalExpiry, cairoToday } from "@/lib/approvalFines";
 import { usePersistentState } from "@/hooks/usePersistentState";
-import { activeOptions } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, activeAgentOptions, findActiveAgent, isActiveAgent } from "@/lib/activeFilter";
 
 export const Route = createFileRoute("/submissions")({
   component: () => <AppErrorBoundary><SubmissionsPage /></AppErrorBoundary>,
@@ -107,7 +107,10 @@ function SubmissionsPage() {
   }, [submissions, fineAmount, validityDays]);
 
 
-  const agentName = (id: string | null) => agents.find((a) => a.id === id)?.name || "—";
+  const activeAgentNames = useMemo(() => new Map(
+    agents.filter(isActiveAgent).map(({ id, name }) => [id, name]),
+  ), [agents]);
+  const agentName = (id: string | null) => (id && activeAgentNames.get(id)) || "—";
 
   // Column definitions for filters + visibility + export
   const SUBMISSION_COLUMNS: (ColumnDef & {
@@ -150,6 +153,7 @@ function SubmissionsPage() {
   const setF = (k: string, s: CF.ColumnFilterState) => setFilters((p) => CF.sanitizeFilterMap({ ...p, [k]: s }, initialFilters()));
   const resetAll = () => setFilters(initialFilters());
   const safeFilters = CF.sanitizeFilterMap(filters, initialFilters());
+  safeFilters.agent = CF.restrictMultiSelect(safeFilters.agent, ["—", ...activeAgentNames.values()]);
   const anyActive = Object.values(safeFilters).some(CF.isFilterActive);
 
   const [visible, setVisible] = usePersistentColumnVisibility("submissions", SUBMISSION_COLUMNS);
@@ -398,6 +402,9 @@ function SubmissionForm({
   const save = async () => {
     if (!form.passenger_name.trim()) { toast.error("الاسم مطلوب"); return; }
     if (!form.service_type) { toast.error("يجب اختيار نوع الخدمة"); return; }
+    if (form.agent_id && form.agent_id !== editing?.agent_id && !findActiveAgent(agents, form.agent_id)) {
+      return toast.error(ACTIVE_AGENT_REQUIRED);
+    }
     if (form.dob && !isValidDisplayDate(form.dob)) {
       toast.error("تاريخ الميلاد غير صحيح. الصيغة المطلوبة: DD/MM/YYYY");
       return;
@@ -465,7 +472,8 @@ function SubmissionForm({
           <SearchableSelect
             value={form.agent_id}
             onChange={(v) => setForm({ ...form, agent_id: v })}
-            options={activeOptions(agents, form.agent_id, (a) => a.name)}
+            options={activeAgentOptions(agents)}
+            placeholder={form.agent_id ? "الوكيل غير متاح" : undefined}
           />
         </Field>
         <Field label="الحالة">
