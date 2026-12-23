@@ -2,7 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { supabase } from "@/integrations/supabase/client";
-import { fmtNum, fmtCurrency, formatExchangeRate, normalizeCurrency, type Merchant } from "@/lib/db";
+import { fmtNum, fmtCurrency, formatExchangeRate, normalizeCurrency, useLive, type Merchant } from "@/lib/db";
+import { ACTIVE_STATUS, isActive } from "@/lib/activeFilter";
 import { toast } from "sonner";
 import { confirmDialog } from "@/lib/confirm";
 import { usePerm } from "@/hooks/usePerm";
@@ -105,10 +106,11 @@ function CurrencySupplierStatementPage() {
   const { supplierId } = Route.useParams();
   const perm = usePerm("currency_suppliers");
 
-  const [supplier, setSupplier] = useState<Supplier | null>(null);
+  const [supplierRow, setSupplier] = useState<Supplier | null>(null);
+  const supplier = supplierRow?.id === supplierId && isActive(supplierRow) ? supplierRow : null;
   const [txns, setTxns] = useState<Tx[]>([]);
   const [boxes, setBoxes] = useState<CashBox[]>([]);
-  const [merchants, setMerchants] = useState<Merchant[]>([]);
+  const { rows: merchants } = useLive<Merchant>("merchants");
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
 
@@ -131,17 +133,24 @@ function CurrencySupplierStatementPage() {
     let cancel = false;
     (async () => {
       setLoading(true);
-      const [{ data: sup }, tx, { data: bx }, { data: mer }] = await Promise.all([
-        supabase.from("currency_suppliers" as any).select("*").eq("id", supplierId).maybeSingle(),
+      const { data } = await supabase.from("currency_suppliers" as any)
+        .select("*").eq("id", supplierId).eq("status", ACTIVE_STATUS).maybeSingle();
+      if (cancel) return;
+      const activeSupplier = data as Supplier | null;
+      if (!isActive(activeSupplier)) {
+        setSupplier(null);
+        setTxns([]);
+        setLoading(false);
+        return;
+      }
+      const [tx, { data: bx }] = await Promise.all([
         fetchAllCurrencySupplierTransactions<Tx>(supplierId),
         supabase.from("cash_boxes" as any).select("*"),
-        supabase.from("merchants").select("*").eq("status", "نشط").order("merchant_name"),
       ]);
       if (cancel) return;
-      setSupplier((sup as any) || null);
+      setSupplier(activeSupplier);
       setTxns(tx);
       setBoxes(((bx as any) || []) as CashBox[]);
-      setMerchants(((mer as any) || []) as Merchant[]);
       setLoading(false);
     })();
     return () => { cancel = true; };
@@ -165,7 +174,10 @@ function CurrencySupplierStatementPage() {
         event: "*", schema: "public",
         table: "currency_suppliers",
         filter: `id=eq.${supplierId}`,
-      }, bump)
+      }, (event) => {
+        if (event.eventType === "DELETE" || !isActive(event.new)) setSupplier(null);
+        bump();
+      })
       .on("postgres_changes", { event: "*", schema: "public", table: "cash_boxes" }, bump)
       .on("postgres_changes", { event: "*", schema: "public", table: "payment_splits" }, bump)
       .subscribe();
@@ -314,7 +326,7 @@ function CurrencySupplierStatementPage() {
   });
 
   if (loading) return <div className="section active"><div className="card"><div className="card-body"><div className="empty">جارٍ التحميل...</div></div></div></div>;
-  if (!supplier) return <div className="section active"><div className="card"><div className="card-body"><div className="empty">المورد غير موجود</div></div></div></div>;
+  if (!supplier) return <div className="section active"><div className="card"><div className="card-body"><div className="empty">كشف الحساب غير متاح <Link to="/currency-suppliers">العودة إلى قائمة الموردين</Link></div></div></div></div>;
 
   return (
     <div className="section active accounts-page">
@@ -692,7 +704,7 @@ function TxModal({
     // (previous behaviour).
     const hasAnyPayment = splitsTotal > 0;
     if (kind !== "شراء عملة" || hasAnyPayment) {
-      const err = validatePaymentSplits(splits);
+      const err = validatePaymentSplits(splits, merchants);
       if (err) return toast.error(err);
     }
     // Partial payment allowed. Only block if paying MORE than the exchange value.
@@ -936,7 +948,7 @@ function CashMovementModal({
   const save = async () => {
     if (!txDate) return toast.error("التاريخ مطلوب");
     if (!(amountNum > 0)) return toast.error("أدخل مبلغاً صحيحاً");
-    const vErr = validatePaymentSplits(splits);
+    const vErr = validatePaymentSplits(splits, merchants);
     if (vErr) return toast.error(vErr);
     if (Math.abs(diff) > 0.5) {
       return toast.error(`إجمالي سطور الدفع (${fmtNum(splitsTotal)}) لا يساوي المبلغ المطلوب (${fmtNum(amountNum)})`);

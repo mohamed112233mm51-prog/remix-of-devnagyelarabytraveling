@@ -32,6 +32,8 @@ export function useTreasuryLedgerPage(request: TreasuryLedgerRequest, monthKey: 
       .on("postgres_changes", { event: "*", schema: "public", table: "cash_boxes", filter: "id=in.(" + ids + ")" }, refresh)
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "agents" }, refresh)
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "issuing_companies" }, refresh)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "merchants" }, refresh)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "currency_suppliers" }, refresh)
       .subscribe((status) => { if (status === "SUBSCRIBED") refresh(); });
     return () => { if (timer) clearTimeout(timer); void supabase.removeChannel(channel); };
   }, [enabled, ids, user?.id, request.operations, queryClient]);

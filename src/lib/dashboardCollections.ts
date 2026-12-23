@@ -358,12 +358,12 @@ type CurrencyTxnLike = {
 
 export function computeCurrencySupplierStatsByCurrency(
   txns: ReadonlyArray<CurrencyTxnLike>,
-  activeSupplierIds: ReadonlySet<string>,
+  supplierIds: ReadonlySet<string>,
 ): { purchases: CurrencyMap; payments: CurrencyMap; due: CurrencyMap } {
   const purchases = new CurrencyMap();
   const payments = new CurrencyMap();
-  const activeRows = txns.filter((t) => t.supplier_id && activeSupplierIds.has(t.supplier_id));
-  const ledgerRows = buildCurrencySupplierLedgerRows(activeRows as any);
+  const supplierRows = txns.filter((t) => t.supplier_id && supplierIds.has(t.supplier_id));
+  const ledgerRows = buildCurrencySupplierLedgerRows(supplierRows as any);
 
   // Display metrics remain purchase/payment totals.
   for (const t of ledgerRows) {

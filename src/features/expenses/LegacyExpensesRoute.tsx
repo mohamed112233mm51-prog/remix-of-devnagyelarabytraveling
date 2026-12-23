@@ -36,6 +36,7 @@ import { cairoToday } from "@/lib/approvalFines";
 import { monthLabel } from "@/components/MonthPeriodPicker";
 import { buildExpenseArchiveView, type ExpenseArchiveScope } from "@/lib/expenseArchive";
 import { assertMerchantOutflowsAllowed } from "@/lib/merchantBalanceGuard";
+import { findActive } from "@/lib/activeFilter";
 
 export const Route = createFileRoute("/expenses")({
   component: ExpensesPage,
@@ -183,7 +184,7 @@ function ExpenseForm({ initial, onDone }: { initial?: Expense; onDone?: () => vo
     }
 
     // Insert mode with multi-payment splits
-    const err = validatePaymentSplits(splits);
+    const err = validatePaymentSplits(splits, merchants);
     if (err) return toast.error(err);
     const valid = filterValidSplits(splits);
     for (const r of valid) {
@@ -463,7 +464,7 @@ function ExpensesHistory({ expenses, loading, error }: { expenses: Expense[]; lo
     : scope === "upcoming" ? "المصروفات المستقبلية" : scope === "undated" ? "مصروفات بلا تاريخ صالح" : monthLabel(today.slice(0, 7));
 
   const merchantName = (id: string | null | undefined) =>
-    id ? merchants.find((m) => m.id === id)?.merchant_name || "تاجر" : "—";
+    id ? findActive(merchants, id)?.merchant_name || "تاجر" : "—";
 
   // Group splits per expense_id
   const splitsByExpense = useMemo(() => {

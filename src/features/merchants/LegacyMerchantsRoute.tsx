@@ -12,7 +12,7 @@ import {
 import { useMerchantAggregates, useMerchantTotals, summarizeMerchantCollectionsPeriod, summarizeMerchantIncomingPeriod, summarizeMerchantOutgoingPeriod, summarizeMerchantMovementTotals, formatCurrencyMap, CurrencyMap, buildMerchantMovements, buildMerchantMovementInputs } from "@/lib/financialSummary";
 
 import { usePerm } from "@/hooks/usePerm";
-import { activeAgentOptions, activeCompanyOptions, findActiveAgent, findActiveCompany } from "@/lib/activeFilter";
+import { ACTIVE_MERCHANT_REQUIRED, activeAgentOptions, activeCompanyOptions, activeOptions, findActive, findActiveAgent, findActiveCompany, isActive } from "@/lib/activeFilter";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { usePagination } from "@/hooks/usePagination";
 import { Handshake, ArrowDownCircle, ArrowUpCircle, Banknote, Wallet, UserPlus, Users, Receipt, ArrowDownLeft, ArrowUpRight, ListChecks, FileText, Search, Calendar, Percent, Phone, ArrowUpFromLine } from "lucide-react";
@@ -79,6 +79,15 @@ function MerchantsPage() {
   const { rows: companies } = useLive<IssuingCompany>("issuing_companies");
   const [tab, setTab] = useState<"list" | "add" | "collect" | "cashout" | "history" | "incoming" | "outgoing" | "statement">("history");
   const [editMerchant, setEditMerchant] = useState<Merchant | null>(null);
+  const [directorySearch, setDirectorySearch] = useState("");
+  const searchTerm = directorySearch.trim().toLowerCase();
+  const debouncedSearch = useDebouncedValue(searchTerm, 250);
+  const query = searchTerm ? debouncedSearch : "";
+  const activeMerchants = useMemo(() => merchants.filter(isActive), [merchants]);
+  const visibleMerchants = useMemo(
+    () => query ? merchants.filter((merchant) => merchant.merchant_name.toLowerCase().includes(query)) : activeMerchants,
+    [merchants, query, activeMerchants],
+  );
   // Unified financial engine — نفس النتائج السابقة، مصدر واحد للحساب.
   const merchantTotals = useMerchantAggregates();
   const kpi = useMerchantTotals();
@@ -197,15 +206,23 @@ function MerchantsPage() {
 
       {tab === "list" && (
         <div className="card">
-          <div className="card-header"><div className="card-title">🤝 قائمة التجار</div></div>
+          <div className="card-header"><div className="card-title">🤝 قائمة التجار <span className="muted-count">({visibleMerchants.length})</span></div></div>
           <div className="card-body">
+            <div className="filter-bar">
+              <div className="search-wrap">
+                <Search size={15} strokeWidth={2} className="search-wrap-icon" />
+                <input className="search-input search-input--with-icon" aria-label="بحث باسم التاجر"
+                  placeholder="ابحث باسم التاجر..." value={directorySearch}
+                  onChange={(event) => setDirectorySearch(event.target.value)} />
+              </div>
+            </div>
             <div className="table-wrap enterprise-table">
               <table className="mobile-cards">
                 <thead><tr><th>#</th><th>اسم التاجر</th><th>الهاتف</th><th>الواتساب</th><th className="num-col">إجمالي الوارد</th><th className="num-col">إجمالي الصادر</th><th className="num-col">إجمالي النقدية المحصلة</th><th className="num-col">الرصيد</th><th>الحالة</th><th>إجراءات</th></tr></thead>
                 <tbody>
-                  {merchants.length === 0 ? (
-                    <tr><td colSpan={10}><div className="empty"><div className="empty-icon">🤝</div><div className="empty-text">لا يوجد تجار</div></div></td></tr>
-                  ) : merchants.map((m, i) => {
+                  {visibleMerchants.length === 0 ? (
+                    <tr><td colSpan={10}><div className="empty"><div className="empty-icon">🤝</div><div className="empty-text">{query ? "لا يوجد تجار يطابقون البحث" : "لا يوجد تجار كاش نشطون"}</div></div></td></tr>
+                  ) : visibleMerchants.map((m, i) => {
                     const t = merchantTotals.get(m.id) || { incoming: new CurrencyMap(), outgoing: new CurrencyMap(), collected: new CurrencyMap(), paidOut: new CurrencyMap(), converted: new CurrencyMap(), balance: new CurrencyMap() };
                     const outWithConverted = t.outgoing.clone();
                     outWithConverted.merge(t.converted);
@@ -219,7 +236,7 @@ function MerchantsPage() {
                         <td className="num-col" data-label="إجمالي الصادر" style={{ color: "#B91C1C", fontWeight: 700 }}><CurrencyLines map={outWithConverted} /></td>
                         <td className="num-col" data-label="إجمالي النقدية المحصلة" style={{ color: "#B45309", fontWeight: 700 }}><CurrencyLines map={t.collected} /></td>
                         <td className="num-col" data-label="الرصيد" style={{ fontWeight: 800 }}><CurrencyLines map={t.balance} /></td>
-                        <td data-label="الحالة"><span className={`badge pill-badge ${((m as any).status || "نشط") === "نشط" ? "badge-green" : "badge-red"}`}>{(m as any).status || "نشط"}</span></td>
+                        <td data-label="الحالة"><span className={`badge pill-badge ${isActive(m) ? "badge-green" : "badge-red"}`}>{m.status}</span></td>
                         <td data-label="إجراءات">{perm.edit ? <button className="action-btn" onClick={() => setEditMerchant(m)}>✏️ تعديل</button> : null}</td>
                       </tr>
                     );
@@ -244,9 +261,9 @@ function MerchantsPage() {
                 <table className="mobile-cards">
                   <thead><tr><th>#</th><th>اسم التاجر</th><th>الهاتف</th><th>الواتساب</th></tr></thead>
                   <tbody>
-                    {merchants.length === 0 ? (
-                      <tr><td colSpan={4}><div className="empty"><div className="empty-icon">🤝</div><div className="empty-text">أضف تاجر من تبويب "إضافة تاجر"</div></div></td></tr>
-                    ) : merchants.map((m, i) => (
+                    {activeMerchants.length === 0 ? (
+                      <tr><td colSpan={4}><div className="empty"><div className="empty-icon">🤝</div><div className="empty-text">لا يوجد تجار كاش نشطون</div></div></td></tr>
+                    ) : activeMerchants.map((m, i) => (
                       <tr key={m.id}>
                         <td data-label="#">{i + 1}</td>
                         <td className="bold" data-label="اسم التاجر">{m.merchant_name}</td>
@@ -425,7 +442,7 @@ function CollectForm({ merchants }: { merchants: Merchant[] }) {
     const valid = rows.filter((r) => Number(r.amount) > 0);
     if (valid.length === 0) return toast.error("أضف سطر تحصيل واحد على الأقل بمبلغ");
     for (const r of valid) {
-      if (!r.merchant_id) return toast.error("اختر التاجر لكل سطر");
+      if (!findActive(merchants, r.merchant_id)) return toast.error(ACTIVE_MERCHANT_REQUIRED);
       if (!r.cash_box_id) return toast.error("اختر خزينة استقبال الشركة لكل سطر");
       const box = companyBoxes.find((b) => b.id === r.cash_box_id);
       if (!box) return toast.error("خزينة الشركة المختارة غير متاحة");
@@ -531,16 +548,9 @@ function CollectForm({ merchants }: { merchants: Merchant[] }) {
           return (
             <div key={row.uid} className="form-grid" style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 8 }}>
               <div className="form-group"><label>التاجر</label>
-                <select value={row.merchant_id} onChange={(e) => update(row.uid, { merchant_id: e.target.value })}>
+                <select value={findActive(merchants, row.merchant_id)?.id || ""} onChange={(e) => update(row.uid, { merchant_id: e.target.value })}>
                   <option value="" disabled>اختر...</option>
-                  {merchants
-                    .filter((m) => ((m as any).status || "نشط") === "نشط" || m.id === row.merchant_id)
-                    .map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.merchant_name}
-                        {((m as any).status || "نشط") !== "نشط" ? " (غير نشط)" : ""}
-                      </option>
-                    ))}
+                  {merchants.filter(isActive).map((m) => <option key={m.id} value={m.id}>{m.merchant_name}</option>)}
                 </select>
               </div>
               <div className="form-group"><label>خزينة الاستقبال (الشركة)</label>
@@ -625,7 +635,7 @@ function HistoryTab({ collections, merchants, splits }: { collections: MerchantC
                   <tr key={c.id}>
                     <td data-label="#">{i + 1}</td>
                     <td data-label="التاريخ">{c.date}</td>
-                    <td className="bold" data-label="التاجر">{merchants.find((m) => m.id === c.merchant_id)?.merchant_name || "—"}</td>
+                    <td className="bold" data-label="التاجر">{findActive(merchants, c.merchant_id)?.merchant_name || "—"}</td>
                     <td data-label="المبلغ">{fmtCurrency(Number(c.amount || 0), cur)}</td>
                     <td data-label="العملة">{cur}</td>
                     <td data-label="البيان">{(c as any).statement || ""}</td>
@@ -645,7 +655,7 @@ function HistoryTab({ collections, merchants, splits }: { collections: MerchantC
 
 function IncomingTab({ txns, agentName, agents, splits }: { txns: Transaction[]; agentName: (id: string) => string; agents: Agent[]; splits: readonly any[] }) {
   const { rows: merchants } = useLive<Merchant>("merchants");
-  const mName = (id: string | null) => id ? (merchants.find((m) => m.id === id)?.merchant_name || "—") : "—";
+  const mName = (id: string | null) => findActive(merchants, id)?.merchant_name || "—";
   const [agentId, setAgentId] = useState("");
   const activeAgentId = findActiveAgent(agents, agentId)?.id || "";
   const [from, setFrom] = useState("");
@@ -705,7 +715,7 @@ function OutgoingTab({ txns, companyName, companies }: { txns: CompanyTransactio
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const { rows: merchants } = useLive<Merchant>("merchants");
-  const mName = (id: string | null) => id ? (merchants.find((m) => m.id === id)?.merchant_name || "—") : "—";
+  const mName = (id: string | null) => findActive(merchants, id)?.merchant_name || "—";
   const { filtered, totalByCurrency, totalPaidByCurrency } = useMemo(
     () => summarizeMerchantOutgoingPeriod(txns, companyId, from, to),
     [txns, companyId, from, to],
@@ -857,14 +867,15 @@ function MerchantStatementTab({
   conversions: UsdTreasuryTransaction[];
   splits: CollectionSplitLite[];
 }) {
-  const [merchantId, setMerchantId] = useState<string>(merchants[0]?.id || "");
+  const [selectedMerchantId, setMerchantId] = useState<string>(() => merchants.find(isActive)?.id || "");
   const today = cairoToday();
   const [monthKey, setMonthKey] = useState<string>(() => currentMonthKey(today));
   const [typeFilter, setTypeFilter] = useState<"all" | "incoming" | "outgoing" | "collection" | "cashout" | "conversion">("all");
   const [currencyFilter, setCurrencyFilter] = useState<string>("");
   const [search, setSearch] = useState("");
 
-  const merchant = merchants.find((m) => m.id === merchantId);
+  const merchant = findActive(merchants, selectedMerchantId);
+  const merchantId = merchant?.id || "";
   // Single Source of Truth: نستدعي `buildMerchantMovements` من المحرك بدلاً
   // من إعادة كتابة نفس الحلقات هنا. أي تعديل مستقبلي على منطق كشف حساب
   // التاجر (نوع حركة جديد، شرط استبعاد، ...) يحدث في مكان واحد فقط
@@ -1047,7 +1058,7 @@ function MerchantStatementTab({
           <div className="form-grid" style={{ marginBottom: 12, gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
             <div className="form-group">
               <label>التاجر</label>
-              <SearchableSelect value={merchantId} onChange={setMerchantId} options={merchants.map((m) => ({ value: m.id, label: m.merchant_name }))} allowClear={false} />
+              <SearchableSelect value={merchantId} onChange={setMerchantId} options={activeOptions(merchants, (m) => m.merchant_name)} allowClear={false} />
             </div>
             <MonthPeriodPicker monthKey={monthKey} onChange={setMonthKey} options={monthOptions} period={period} today={today} />
             <div className="form-group">

@@ -183,7 +183,6 @@ export function AgentLedger({ lockedAgentId, initialAgentId = "", showAgentProfi
     };
   }, [selectedAgentId]);
 
-  const merchantName = (mid: string | null) => mid ? (merchants.find((m) => m.id === mid)?.merchant_name || "") : "";
 
   useEffect(() => {
     window.dispatchEvent(new CustomEvent("agent-statement-agent-change", {

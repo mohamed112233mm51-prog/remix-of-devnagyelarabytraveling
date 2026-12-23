@@ -148,7 +148,7 @@ test("company report uses the company ledger and travel-date precedence for the 
 
 test("merchant report keeps linked split amounts and loads only the reference for an out-of-period mirror", async () => {
   const h = harness({
-    merchants: [{ id: "merchant", merchant_name: "Merchant" }],
+    merchants: [{ id: "merchant", merchant_name: "Merchant", status: "غير نشط" }],
     transactions: [
       { ...current, id: "incoming", merchant_id: "merchant" },
       { ...current, id: "agent-only", merchant_id: null },
@@ -164,6 +164,7 @@ test("merchant report keeps linked split amounts and loads only the reference fo
     ],
   });
   const data = await readReportData(h.client, "merchants", dates);
+  assert.equal(data.merchants[0].status, "غير نشط");
   assert.deepEqual(ids(data.transactions), ["incoming", "old-mirror"]);
   assert.deepEqual(data.transactions.at(-1), {
     id: "old-mirror", merchant_id: "merchant", source_service_id: "company",
@@ -191,7 +192,7 @@ test("expense periods use the accounting date, page past the API cap, and surfac
 
 test("currency supplier report loads its own transactions and uses the trade date", async () => {
   const h = harness({
-    currency_suppliers: [{ id: "supplier", name: "Supplier" }],
+    currency_suppliers: [{ id: "supplier", name: "Supplier", status: "غير نشط" }],
     currency_supplier_transactions: [
       { ...old, id: "current-trade", tx_date: "2026-11-30" },
       { ...current, id: "old-trade", tx_date: "2026-10-31" },
@@ -200,4 +201,5 @@ test("currency supplier report loads its own transactions and uses the trade dat
   const data = await readReportData(h.client, "currency_suppliers", dates);
   assert.deepEqual(ids(data.supplierTransactions), ["current-trade"]);
   assert.deepEqual(ids(data.currencySuppliers), ["supplier"]);
+  assert.equal(data.currencySuppliers[0].status, "غير نشط");
 });

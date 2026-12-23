@@ -6,7 +6,7 @@ import { SearchableSelect } from "@/components/inputs/SearchableSelect";
 import { NumberInput } from "@/components/inputs/NumberInput";
 import { DateInput } from "@/components/inputs/DateInput";
 import { usePersistentState } from "@/hooks/usePersistentState";
-import { ACTIVE_AGENT_REQUIRED, ACTIVE_COMPANY_REQUIRED, activeAgentOptions, activeCompanyOptions, activeOptions, findActiveAgent, findActiveCompany } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, ACTIVE_COMPANY_REQUIRED, ACTIVE_MERCHANT_REQUIRED, activeAgentOptions, activeCompanyOptions, activeOptions, findActive, findActiveAgent, findActiveCompany } from "@/lib/activeFilter";
 import { postMovement } from "@/lib/financialEngine";
 import { confirmFinancialOperation, financialConfirmationToastId, financialOperationFingerprint, getOrCreateFinancialOperationId, FINANCIAL_CONFIRMING_MESSAGE, FINANCIAL_SUCCESS_MESSAGE, isLikelyNetworkError } from "@/lib/financialIdempotency";
 import { logCreate } from "@/lib/financialAudit";
@@ -101,7 +101,7 @@ export function AgentPaymentForm({
   const methodsForSplit = (row: SplitRow): { key: string; label: string }[] => {
     if (row.source === "company") return COMPANY_METHODS;
     if (row.source === "issuing_company") return DIRECT_TRANSFER_PAYMENT_METHODS;
-    const m = merchants.find((x) => x.id === row.merchant_id);
+    const m = findActive(merchants, row.merchant_id);
     if (!m) return [];
     const opts: { key: string; label: string }[] = [];
     if (m.supports_instapay) opts.push({ key: "merchant_instapay", label: "انستا" });
@@ -137,7 +137,7 @@ export function AgentPaymentForm({
 
     for (const r of validSplits) {
       if (!r.currency) return toast.error("يجب اختيار العملة");
-      if (r.source === "merchant" && !r.merchant_id) return toast.error("اختر التاجر لكل سطر تاجر");
+      if (r.source === "merchant" && !findActive(merchants, r.merchant_id)) return toast.error(ACTIVE_MERCHANT_REQUIRED);
       if (r.source === "issuing_company" && !findActiveCompany(issuingCompanies, r.issuing_company_id)) {
         return toast.error(ACTIVE_COMPANY_REQUIRED);
       }
@@ -451,7 +451,7 @@ export function AgentPaymentForm({
                   <SearchableSelect
                     value={row.merchant_id}
                     onChange={(v) => updateSplit(row.uid, { merchant_id: v, method: "" })}
-                    options={activeOptions(merchants, row.merchant_id, (m) => m.merchant_name)}
+                    options={activeOptions(merchants, (m) => m.merchant_name)}
                     placeholder="اختر..."
                   />
                 </div>

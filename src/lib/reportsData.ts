@@ -64,11 +64,13 @@ export type ScopedReportsData = Pick<ReportsData,
   "companyTransactions" | "merchants" | "merchantCollections" |
   "usdTreasury" | "paymentSplits" | "expenses"
 > & {
-  currencySuppliers: { id: string; name: string }[];
+  currencySuppliers: CurrencySupplierReference[];
   supplierTransactions: CurrencySupplierTrade[];
 };
 
 type ReportDates = { from: string; to: string };
+
+export type CurrencySupplierReference = { id: string; name: string; status: string };
 
 export type CurrencySupplierTrade = {
   id: string;
@@ -190,7 +192,7 @@ export async function readReportData(
     case "merchants": {
       const merchantDate: ReadAllRowsFilter = (query) => date(query).not("merchant_id", "is", null);
       [result.merchants, result.transactions, result.companyTransactions, result.merchantCollections, result.usdTreasury] = await Promise.all([
-        read<Merchant>("merchants", "id,merchant_name"),
+        read<Merchant>("merchants", "id,merchant_name,status"),
         read<Transaction>("transactions", "*", merchantDate),
         read<CompanyTransaction>("company_transactions", "*", merchantDate),
         read<MerchantCashCollection>("merchant_cash_collections", "*", merchantDate),
@@ -218,7 +220,7 @@ export async function readReportData(
       break;
     case "currency_suppliers":
       [result.currencySuppliers, result.supplierTransactions] = await Promise.all([
-        read<{ id: string; name: string }>("currency_suppliers", "id,name"),
+        read<CurrencySupplierReference>("currency_suppliers", "id,name,status"),
         read<CurrencySupplierTrade>("currency_supplier_transactions",
           "id,supplier_id,tx_date,tx_type,bought_currency,bought_amount,sold_currency,sold_amount,exchange_rate,description,created_at,cancelled_at",
           reportDateFilter(dates, "tx_date")),

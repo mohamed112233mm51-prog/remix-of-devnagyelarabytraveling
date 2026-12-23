@@ -93,6 +93,7 @@ test("actual treasury report shows and exports the same fractional balance used 
     "@/hooks/usePerm": { usePerm: () => ({ view: true, edit: true }) },
     "@/lib/db": { ...db, useLive: table => ({ rows: table === "cash_boxes" ? [box] : [], loading: false }) },
     "@/lib/financialSummary": summary,
+    "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
   });
   const code = ts.transpileModule(source + "\nexport { TreasuriesReport };", { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} };

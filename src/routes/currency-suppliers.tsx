@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 // useLive does not yet support this table; we fetch directly.
 import { toast } from "sonner";
 import { confirmDialog } from "@/lib/confirm";
+import { isActive } from "@/lib/activeFilter";
 import { usePerm } from "@/hooks/usePerm";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
@@ -73,10 +74,12 @@ function CurrencySuppliersPage() {
 
   const refresh = () => setReloadTick((n) => n + 1);
 
-  const debounced = useDebouncedValue(search, 200);
+  const searchTerm = search.trim().toLowerCase();
+  const debounced = useDebouncedValue(searchTerm, 200);
+  const query = searchTerm ? debounced : "";
   const filtered = useMemo(() =>
-    rows.filter((r) => !debounced || r.name.toLowerCase().includes(debounced.toLowerCase()) || (r.phone || "").includes(debounced)),
-    [rows, debounced],
+    rows.filter((r) => query ? r.name.toLowerCase().includes(query) || (r.phone || "").includes(query) : isActive(r)),
+    [rows, query],
   );
 
   return (
@@ -131,17 +134,17 @@ function CurrencySuppliersPage() {
                 {loading ? (
                   <tr><td colSpan={6}><div className="empty"><div className="empty-text">جارٍ التحميل...</div></div></td></tr>
                 ) : filtered.length === 0 ? (
-                  <tr><td colSpan={6}><div className="empty"><div className="empty-icon">💱</div><div className="empty-text">لا يوجد موردون — أضف أول مورد</div></div></td></tr>
+                  <tr><td colSpan={6}><div className="empty"><div className="empty-icon">💱</div><div className="empty-text">{query ? "لا يوجد موردون يطابقون البحث" : "لا يوجد موردو عملة نشطون"}</div></div></td></tr>
                 ) : filtered.map((s, i) => (
                   <tr key={s.id}>
                     <td data-label="#">{i + 1}</td>
                     <td className="bold" data-label="الاسم">{s.name}</td>
                     <td data-label="الهاتف">{s.phone || "—"}</td>
-                    <td data-label="الحالة"><span className={`badge pill-badge ${s.status === "نشط" ? "badge-green" : "badge-red"}`}>{s.status}</span></td>
+                    <td data-label="الحالة"><span className={`badge pill-badge ${isActive(s) ? "badge-green" : "badge-red"}`}>{s.status}</span></td>
                     <td data-label="ملاحظات">{s.notes || "—"}</td>
                     <td data-label="إجراءات">
                       <div style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
-                        <button
+                        {isActive(s) && <button
                           type="button"
                           className="action-btn icon-only"
                           onClick={() => navigate({ to: "/currency-supplier-statement/$supplierId", params: { supplierId: s.id } })}
@@ -150,7 +153,7 @@ function CurrencySuppliersPage() {
                           style={{ width: 28, height: 28, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: 6, color: "var(--primary, #0284C7)" }}
                         >
                           <FileText size={14} strokeWidth={2} />
-                        </button>
+                        </button>}
                         {perm.edit && (
                           <button
                             type="button"

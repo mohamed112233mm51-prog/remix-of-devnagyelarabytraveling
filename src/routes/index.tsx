@@ -36,7 +36,7 @@ import {
 } from "@/lib/dashboardCollections";
 import { useBranding, BRAND_NAVY, BRAND_GOLD } from "@/lib/branding";
 import { summarizeExpenses, computeTreasurySummary, computeTopAgentsByCollected, computeDashboardLifetime, useMerchantTotals, CurrencyMap } from "@/lib/financialSummary";
-import { isActiveCompany } from "@/lib/activeFilter";
+import { isActive, isActiveCompany } from "@/lib/activeFilter";
 import { CurrencyLines } from "@/components/CurrencyLines";
 import { FinancialPositionPanel } from "@/components/FinancialPositionPanel";
 import { usePerm } from "@/hooks/usePerm";
@@ -168,32 +168,12 @@ function Dashboard() {
   const { rows: currencyTxns } = useCompleteFinancialTable<{ id: string; supplier_id: string | null; tx_type: string | null; bought_currency: string | null; sold_currency: string | null; bought_amount: number | null; sold_amount: number | null; exchange_rate: number | null; tx_date: string; created_at: string; payment_splits: any; opening_currency?: string | null; cancelled_at?: string | null }>("currency_supplier_transactions");
   const { rows: currencySuppliers } = useLive<{ id: string; status: string | null }>("currency_suppliers");
 
-  const currencySupplierActiveIds = useMemo(
-    () => new Set(currencySuppliers.filter((s) => (s.status || "نشط") === "نشط").map((s) => s.id)),
-    [currencySuppliers],
-  );
-  const currencySupplierStats = useMemo(() => {
-    let purchases = 0;
-    let payments = 0;
-    for (const t of currencyTxns) {
-      if (!t.supplier_id || !currencySupplierActiveIds.has(t.supplier_id)) continue;
-      if ((t.tx_type || "") !== "شراء عملة") continue;
-      purchases += Number(t.sold_amount || 0);
-      const splits = Array.isArray(t.payment_splits) ? t.payment_splits : [];
-      for (const s of splits) payments += Number((s && s.amount) || 0);
-    }
-    return {
-      count: currencySupplierActiveIds.size,
-      purchases,
-      payments,
-      due: purchases - payments,
-    };
-  }, [currencyTxns, currencySupplierActiveIds]);
+  const currencySupplierCount = currencySuppliers.filter(isActive).length;
 
   // Per-currency totals for the "تفاصيل الأقسام" cards — no currency mixing.
   const currencySupplierByCurrency = useMemo(
-    () => computeCurrencySupplierStatsByCurrency(currencyTxns as any, currencySupplierActiveIds),
-    [currencyTxns, currencySupplierActiveIds],
+    () => computeCurrencySupplierStatsByCurrency(currencyTxns, new Set(currencySuppliers.map(({ id }) => id))),
+    [currencyTxns, currencySuppliers],
   );
 
   // Heavy analytics use deferred period so KPI clicks feel instant
@@ -778,7 +758,7 @@ function Dashboard() {
         </SectionCard>
 
         <SectionCard title="تاجر الكاش" icon={<HandCoins size={16} />} accent="navy">
-          <Stat label="عدد التجار" value={fmtNum(merchants.filter((m: any) => (m.status || "نشط") === "نشط").length)} />
+          <Stat label="عدد التجار" value={fmtNum(merchants.filter(isActive).length)} />
           <Stat label="الوارد (صافي)" valueNode={<CurrencyLines map={merchantTotals.incoming} />} tone="green" />
           <Stat label="الصادر" valueNode={<CurrencyLines map={merchantTotals.outgoing} />} tone="red" />
           {/* نسبة التاجر 1% مبلغ مشتق (gross-net) — يُترك EGP مجمّعاً لأن المصدر التاريخي لا يفصّل العملة على مستوى الرسوم. */}
@@ -798,7 +778,7 @@ function Dashboard() {
 
 
         <SectionCard title="موردو العملة" icon={<Landmark size={16} />} accent="navy">
-          <Stat label="عدد الموردين" value={fmtNum(currencySupplierStats.count)} />
+          <Stat label="عدد الموردين" value={fmtNum(currencySupplierCount)} />
           <Stat label="إجمالي المشتريات" valueNode={<CurrencyLines map={currencySupplierByCurrency.purchases} />} />
           <Stat label="إجمالي المدفوعات" valueNode={<CurrencyLines map={currencySupplierByCurrency.payments} />} tone="green" />
           <Stat label="الرصيد المستحق" valueNode={<CurrencyLines map={currencySupplierByCurrency.due} />} tone="red" highlight />

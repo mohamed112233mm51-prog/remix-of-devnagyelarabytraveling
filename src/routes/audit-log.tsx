@@ -398,8 +398,8 @@ function AuditLogPage() {
       const [ag, co, me, su, cb] = await Promise.all([
         supabase.from("agents").select("id,name").eq("status", ACTIVE_AGENT_STATUS),
         supabase.from("issuing_companies").select("id,company_name").eq("status", ACTIVE_STATUS),
-        supabase.from("merchants").select("id,merchant_name"),
-        supabase.from("currency_suppliers").select("id,name"),
+        supabase.from("merchants").select("id,merchant_name").eq("status", ACTIVE_STATUS),
+        supabase.from("currency_suppliers").select("id,name").eq("status", ACTIVE_STATUS),
         supabase.from("cash_boxes").select("id,name,currency"),
       ]);
       const toMap = (rs: any[] | null, k: string) =>

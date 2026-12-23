@@ -226,6 +226,7 @@ export function SearchBox() {
       queries.push(runSourceSearch("merchants", ["merchant_name", "phone"], async (): Promise<SearchResult[]> => {
         const { data, error } = await supabase
           .from("merchants").select("id,merchant_name,phone")
+          .eq("status", ACTIVE_STATUS)
           .or(`${nameOr("merchant_name")},phone.ilike.${like}`).limit(5);
         if (error) throwSearchError("merchants", error);
         const rows = Array.isArray(data) ? data : [];

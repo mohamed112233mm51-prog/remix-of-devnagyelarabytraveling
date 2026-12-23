@@ -8,7 +8,7 @@ import { useLive, type Agent, type Merchant, type IssuingCompany } from "@/lib/d
 import { SearchableSelect } from "@/components/inputs/SearchableSelect";
 import { DateInput } from "@/components/inputs/DateInput";
 import { usePersistentState } from "@/hooks/usePersistentState";
-import { ACTIVE_AGENT_REQUIRED, ACTIVE_COMPANY_REQUIRED, activeAgentOptions, activeCompanyOptions, activeOptions, findActiveAgent, findActiveCompany } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, ACTIVE_COMPANY_REQUIRED, ACTIVE_MERCHANT_REQUIRED, activeAgentOptions, activeCompanyOptions, activeOptions, findActive, findActiveAgent, findActiveCompany } from "@/lib/activeFilter";
 import { postMovement, type MovementSplit } from "@/lib/financialEngine";
 import { confirmFinancialOperation, financialConfirmationToastId, financialOperationFingerprint, getOrCreateFinancialOperationId, FINANCIAL_CONFIRMING_MESSAGE, FINANCIAL_SUCCESS_MESSAGE, isLikelyNetworkError } from "@/lib/financialIdempotency";
 import { buildMerchantCashOutToCompanyCounterpartRows, buildMerchantCashOutToAgentCounterpartRows } from "@/lib/merchantCounterparty";
@@ -99,7 +99,7 @@ export function AgentCashOutForm({ initialAgentId, onDone }: { initialAgentId?: 
   const save = async () => {
     if (!findActiveAgent(agents, agentId)) return toast.error(ACTIVE_AGENT_REQUIRED);
     if (!date) return toast.error("التاريخ مطلوب");
-    const err = validatePaymentSplits(splits);
+    const err = validatePaymentSplits(splits, merchants);
     if (err) return toast.error(err);
     const valid = filterValidSplits(splits);
     const currencyErr = validateSingleCurrency(valid);
@@ -206,9 +206,9 @@ export function MerchantCashOutForm({ initialMerchantId, onDone }: { initialMerc
   const total = useMemo(() => splits.reduce((s, r) => s + (Number(r.amount) || 0), 0), [splits]);
 
   const save = async () => {
-    if (!merchantId) return toast.error("اختر التاجر");
+    if (!findActive(merchants, merchantId)) return toast.error(ACTIVE_MERCHANT_REQUIRED);
     if (!date) return toast.error("التاريخ مطلوب");
-    const err = validatePaymentSplits(splits);
+    const err = validatePaymentSplits(splits, merchants);
     if (err) return toast.error(err);
     const valid = filterValidSplits(splits);
     if (valid.some((row) => row.source === "merchant" && row.merchant_id === merchantId)) {
@@ -267,7 +267,7 @@ export function MerchantCashOutForm({ initialMerchantId, onDone }: { initialMerc
       <div className="card-header"><div className="card-title">💸 صرف نقدية للتاجر</div></div>
       <div className="form-grid">
         <div className="form-group"><label>التاجر *</label>
-          <SearchableSelect value={merchantId} onChange={setMerchantId} options={activeOptions(merchants, merchantId, (m) => m.merchant_name)} placeholder="اختر..." disabled={!!initialMerchantId} />
+          <SearchableSelect value={merchantId} onChange={setMerchantId} options={activeOptions(merchants, (m) => m.merchant_name)} placeholder="اختر..." disabled={!!initialMerchantId} />
         </div>
         <div className="form-group"><label>التاريخ *</label>
           <DateInput value={date} onChange={setDate} defaultToday />
@@ -315,7 +315,7 @@ export function CompanySupplyForm({ initialCompanyId, onDone }: { initialCompany
   const save = async () => {
     if (!findActiveCompany(companies, companyId)) return toast.error(ACTIVE_COMPANY_REQUIRED);
     if (!date) return toast.error("التاريخ مطلوب");
-    const err = validatePaymentSplits(splits);
+    const err = validatePaymentSplits(splits, merchants);
     if (err) return toast.error(err);
     const valid = filterValidSplits(splits);
     const selectedCurrency = singleCurrencyOrError(valid);

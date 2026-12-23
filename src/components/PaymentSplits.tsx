@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { Agent, Merchant } from "@/lib/db";
 import { DIRECT_TRANSFER_PAYMENT_METHODS } from "@/lib/directTransferPaymentMethod";
-import { isActiveAgent } from "@/lib/activeFilter";
+import { ACTIVE_MERCHANT_REQUIRED, findActive, isActive, isActiveAgent } from "@/lib/activeFilter";
 
 /**
  * Reusable multi-row payment widget.
@@ -57,7 +57,7 @@ export function methodsForSplit(
 ): { key: string; label: string }[] {
   if (row.source === "company") return SPLIT_COMPANY_METHODS;
   if (String((row as any).source) === "agent") return DIRECT_TRANSFER_PAYMENT_METHODS;
-  const m = merchants.find((x) => x.id === row.merchant_id);
+  const m = findActive(merchants, row.merchant_id);
   if (!m) return [];
   const opts: { key: string; label: string }[] = [];
   if (m.supports_instapay) opts.push({ key: "merchant_instapay", label: "انستا" });
@@ -136,16 +136,9 @@ export function PaymentSplits({
               </div>
               {row.source === "merchant" && !lockMerchantId && (
                 <div className="form-group"><label>التاجر</label>
-                  <select value={row.merchant_id} onChange={(e) => update(row.uid, { merchant_id: e.target.value, method: "" })}>
+                  <select value={findActive(merchants, row.merchant_id)?.id || ""} onChange={(e) => update(row.uid, { merchant_id: e.target.value, method: "" })}>
                     <option value="" disabled>اختر...</option>
-                    {merchants
-                      .filter((m) => ((m as any).status || "نشط") === "نشط" || m.id === row.merchant_id)
-                      .map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.merchant_name}
-                          {((m as any).status || "نشط") !== "نشط" ? " (غير نشط)" : ""}
-                        </option>
-                      ))}
+                    {merchants.filter(isActive).map((m) => <option key={m.id} value={m.id}>{m.merchant_name}</option>)}
                   </select>
                 </div>
               )}
@@ -190,12 +183,12 @@ export function PaymentSplits({
 /**
  * Validation helper — returns an error message string when invalid, or null when OK.
  */
-export function validatePaymentSplits(splits: PaymentSplitRow[]): string | null {
+export function validatePaymentSplits(splits: PaymentSplitRow[], merchants: readonly Merchant[]): string | null {
   const valid = splits.filter((r) => Number(r.amount) > 0);
   if (valid.length === 0) return "أضف وسيلة دفع واحدة على الأقل بمبلغ";
   for (const r of valid) {
     if (!r.currency) return "يجب اختيار العملة";
-    if (r.source === "merchant" && !r.merchant_id) return "اختر التاجر لكل سطر تاجر";
+    if (r.source === "merchant" && !findActive(merchants, r.merchant_id)) return ACTIVE_MERCHANT_REQUIRED;
     if (String((r as any).source) === "agent" && !r.agent_id) return "اختر الوكيل للدفع المباشر";
     if (!r.method) return "اختر وسيلة الدفع لكل سطر";
   }

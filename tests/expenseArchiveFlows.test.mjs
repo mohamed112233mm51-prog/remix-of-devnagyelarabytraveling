@@ -21,7 +21,7 @@ const seed = () => [expense("current", "2026-10-19", 100, "ثابت"), expense("
 
 function harness(initial = seed()) {
   let rows = initial, loading = false, error = null, today = "2026-10-19", cells = [], cursor = 0, effects = [], dirty = false, tree;
-  const calls = [], summaryInputs = [], tables = { merchants: [{ id: "m", merchant_name: "تاجر" }],
+  const calls = [], summaryInputs = [], tables = { merchants: [{ id: "m", merchant_name: "تاجر", status: "نشط" }],
     expense_deductions: [{ expense_id: "sept", funding_source: "cash_company", amount: 30 }],
     merchant_cash_collections: [{ expense_id: "sept", merchant_id: "m", amount: 20 }] };
   let confirm = true;
@@ -39,6 +39,7 @@ function harness(initial = seed()) {
     "@tanstack/react-router": { createFileRoute: () => options => ({ options }) },
     "@/lib/db": { useLive: table => ({ rows: table === "expenses" ? rows : tables[table] || [], loading, error }), fmtDL: n => `EGP ${n}`, fmtUSD: n => `USD ${n}` },
     "@/lib/financialSummary": { ...summary, summarizeExpenses: input => { summaryInputs.push(input); return summary.summarizeExpenses(input); } },
+    "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
     "@/hooks/usePagination": pagination, "@/lib/expenseArchive": archive,
     "@/lib/approvalFines": { cairoToday: () => today },
     "@/components/MonthPeriodPicker": { monthLabel: key => `شهر ${key}` },

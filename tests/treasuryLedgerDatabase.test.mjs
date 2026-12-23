@@ -15,8 +15,8 @@ before(async () => {
     "CREATE TABLE payment_splits(id uuid PRIMARY KEY,cash_box_id uuid,amount numeric,currency text,direction text,method text,source_table text,source_id uuid,created_at timestamptz,cancelled_at timestamptz);" +
     "CREATE TABLE agents(id uuid PRIMARY KEY,name text,status text NOT NULL DEFAULT 'نشط'); CREATE TABLE transactions(id uuid PRIMARY KEY,agent_id uuid);" +
     "CREATE TABLE issuing_companies(id uuid PRIMARY KEY,company_name text,status text NOT NULL DEFAULT 'نشط'); CREATE TABLE company_transactions(id uuid PRIMARY KEY,company_id uuid);" +
-    "CREATE TABLE merchants(id uuid PRIMARY KEY,merchant_name text); CREATE TABLE merchant_cash_collections(id uuid PRIMARY KEY,merchant_id uuid);" +
-    "CREATE TABLE currency_suppliers(id uuid PRIMARY KEY,name text); CREATE TABLE currency_supplier_transactions(id uuid PRIMARY KEY,supplier_id uuid);" +
+    "CREATE TABLE merchants(id uuid PRIMARY KEY,merchant_name text,status text NOT NULL DEFAULT 'نشط'); CREATE TABLE merchant_cash_collections(id uuid PRIMARY KEY,merchant_id uuid);" +
+    "CREATE TABLE currency_suppliers(id uuid PRIMARY KEY,name text,status text NOT NULL DEFAULT 'نشط'); CREATE TABLE currency_supplier_transactions(id uuid PRIMARY KEY,supplier_id uuid);" +
     "CREATE TABLE investors(id uuid PRIMARY KEY,investor_name text); CREATE TABLE investor_transactions(id uuid PRIMARY KEY,investor_id uuid);" +
     "CREATE TABLE usd_treasury_transactions(id uuid PRIMARY KEY,company_id uuid,merchant_id uuid);" +
     "CREATE TABLE expenses(id uuid PRIMARY KEY,expense_name text); CREATE TABLE expense_deductions(id uuid PRIMARY KEY,expense_id uuid);" +
@@ -33,6 +33,9 @@ before(async () => {
   const companyVisibility = migration("20261222173000_hide_inactive_companies_in_treasury_ledger_page.sql");
   await db.exec(companyVisibility);
   await db.exec(companyVisibility);
+  const partyVisibility = migration("20261223082000_hide_inactive_merchants_and_suppliers_in_treasury_ledger_page.sql");
+  await db.exec(partyVisibility);
+  await db.exec(partyVisibility);
   const ranges = (await db.query("SELECT to_char(now() AT TIME ZONE 'Africa/Cairo','YYYY-MM') AS current,to_char((now() AT TIME ZONE 'Africa/Cairo')-interval '1 month','YYYY-MM') AS previous,to_char((now() AT TIME ZONE 'Africa/Cairo')+interval '1 month','YYYY-MM') AS next")).rows[0];
   ({current,previous,next}=ranges);
 });
@@ -144,6 +147,46 @@ test("inactive issuing companies disappear from both treasury name sources while
   }
   await db.query("UPDATE issuing_companies SET status = 'نشط' WHERE id = $1", [companyId]);
   assert.equal((await page({ ...options, search: name })).total, 2);
+});
+
+test("deactivation masks all three merchant and supplier treasury labels and keeps current and archived balances", async () => {
+  const merchantId = id(904);
+  const supplierId = id(905);
+  const merchantName = "تاجر كاش تاريخي";
+  const supplierName = "مورد صرف تاريخي";
+  await box(1, 100);
+  await insert("merchants", { id: merchantId, merchant_name: merchantName });
+  await insert("currency_suppliers", { id: supplierId, name: supplierName });
+  await insert("merchant_cash_collections", { id: id(10), merchant_id: merchantId });
+  await insert("usd_treasury_transactions", { id: id(11), merchant_id: merchantId });
+  await insert("currency_supplier_transactions", { id: id(12), supplier_id: supplierId });
+  await split(10, 30, "in", current, { source_table: "merchant_cash_collections" });
+  await split(11, 20, "out", current, { source_table: "usd_treasury_transactions" });
+  await split(12, 90, "in", previous, { source_table: "currency_supplier_transactions" });
+  const archive = { scope: "archive", month: previous };
+  const currentBefore = await page();
+  const archiveBefore = await page(archive);
+  assert.equal((await page({ search: merchantName })).total, 2);
+  assert.equal((await page({ ...archive, search: supplierName })).total, 1);
+
+  await db.query("UPDATE merchants SET status = 'غير نشط' WHERE id = $1", [merchantId]);
+  await db.query("UPDATE currency_suppliers SET status = 'غير نشط' WHERE id = $1", [supplierId]);
+  const mask = {
+    [id(10)]: "حركة تاجر كاش",
+    [id(11)]: "حركة خزينة دولارية",
+    [id(12)]: "حركة مورد عملة",
+  };
+  for (const [options, before] of [[{}, currentBefore], [archive, archiveBefore]]) {
+    const after = await page(options);
+    assert.deepEqual(after, { ...before, rows: before.rows.map((row) => ({ ...row, counterparty: mask[row.id] })) });
+  }
+  assert.equal((await page({ search: merchantName })).total, 0);
+  assert.equal((await page({ ...archive, search: supplierName })).total, 0);
+
+  await db.query("UPDATE merchants SET status = 'نشط' WHERE id = $1", [merchantId]);
+  await db.query("UPDATE currency_suppliers SET status = 'نشط' WHERE id = $1", [supplierId]);
+  assert.deepEqual(await page(), currentBefore);
+  assert.deepEqual(await page(archive), archiveBefore);
 });
 
 test("transfers are two ledger legs but one operation, including destination filter",async()=>{

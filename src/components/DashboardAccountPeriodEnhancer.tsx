@@ -10,6 +10,7 @@ import { useExpensePeriodTotals } from "@/hooks/useExpensePeriodTotals";
 import { useExecutionAgentSalesPeriod } from "@/hooks/useExecutionAgentSalesPeriod";
 import { useMerchantPeriodTotals } from "@/hooks/useMerchantPeriodTotals";
 import { fmtDL, fmtNum, useLive, type IssuingCompany, type Merchant } from "@/lib/db";
+import { isActive } from "@/lib/activeFilter";
 import { type SummaryPeriod } from "@/lib/summaryPeriod";
 
 const DASHBOARD_PERIOD_BY_LABEL: Record<string, SummaryPeriod> = {
@@ -111,7 +112,7 @@ function DashboardAccountPeriodPortals() {
     [companies],
   );
   const activeMerchantCount = useMemo(
-    () => merchants.filter((merchant) => ((merchant as any).status || "نشط") === "نشط").length,
+    () => merchants.filter(isActive).length,
     [merchants],
   );
 

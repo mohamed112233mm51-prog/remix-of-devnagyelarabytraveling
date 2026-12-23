@@ -73,7 +73,7 @@ const COMPANY_STATEMENT_COLUMNS: ColumnDef[] = [
   { key: "departureDate", label: "تاريخ المغادرة" },
   { key: "actions", label: "إجراءات" },
 ];
-import { ACTIVE_AGENT_REQUIRED, ACTIVE_COMPANY_REQUIRED, activeCompanyOptions, findActiveAgent, findActiveCompany, isActiveCompany } from "@/lib/activeFilter";
+import { ACTIVE_AGENT_REQUIRED, ACTIVE_COMPANY_REQUIRED, ACTIVE_MERCHANT_REQUIRED, activeCompanyOptions, activeOptions, findActive, findActiveAgent, findActiveCompany, isActiveCompany } from "@/lib/activeFilter";
 import { NumberInput } from "@/components/inputs/NumberInput";
 import { DateInput } from "@/components/inputs/DateInput";
 import { assertMerchantOutflowsAllowed } from "@/lib/merchantBalanceGuard";
@@ -311,12 +311,9 @@ function CompanyStatementTab({ companies, txns, initialCompanyId, canExport }: {
   const safeCompanies = Array.isArray(companies) ? companies : [];
   const safeTxns = Array.isArray(txns) ? txns : [];
   const [selectedCompanyId, setCompanyId] = useState(initialCompanyId || "");
-  const { rows: liveMerchants } = useLive<Merchant>("merchants");
   const { rows: liveSplits } = useCompleteFinancialTable<{ source_table: string | null; source_id: string | null; transaction_id: string | null; currency: string | null }>("payment_splits");
   const { rows: liveExecutions } = useCompleteFinancialTable<Execution>("executions");
   const absentLookup = useMemo(() => buildAbsentLookup(Array.isArray(liveExecutions) ? liveExecutions : []), [liveExecutions]);
-  const merchants = Array.isArray(liveMerchants) ? liveMerchants : [];
-  const merchantName = (mid: string | null | undefined) => mid ? (merchants.find((m) => m.id === mid)?.merchant_name || "") : "";
 
   const company = findActiveCompany(safeCompanies, selectedCompanyId);
   const companyId = company?.id || "";
@@ -803,7 +800,7 @@ function CompanyTxnForm({ companies, merchants, agents, onDone }: { companies: I
     if (!findActiveCompany(companies, form.company_id)) return toast.error(ACTIVE_COMPANY_REQUIRED);
     if (!form.date) return toast.error("التاريخ مطلوب");
 
-    const err = validatePaymentSplits(splits);
+    const err = validatePaymentSplits(splits, merchants);
     if (err) return toast.error(err);
     const validSplits = filterValidSplits(splits);
     for (const r of validSplits) {
@@ -1097,7 +1094,6 @@ function UsdConvertModal({ onClose }: { onClose: () => void }) {
   const { rows: usdRows } = useCompleteFinancialTable<UsdTreasuryTransaction>("usd_treasury_transactions");
 
   const needsMerchant = form.source_type === "merchant_wallet" || form.source_type === "merchant_physical";
-  const activeMerchants = merchants.filter((m) => (m.status || "نشط") === "نشط");
 
   const sourceBalance = useMemo(
     () => computeUsdConversionSourceBalance({
@@ -1113,7 +1109,7 @@ function UsdConvertModal({ onClose }: { onClose: () => void }) {
     if (egp <= 0) return toast.error("أدخل المبلغ بالجنيه");
     if (rate <= 0) return toast.error("أدخل سعر الصرف");
     if (!form.source_type) return toast.error("اختر مصدر التحويل");
-    if (needsMerchant && !form.merchant_id) return toast.error("اختر التاجر");
+    if (needsMerchant && !findActive(merchants, form.merchant_id)) return toast.error(ACTIVE_MERCHANT_REQUIRED);
     if (egp > sourceBalance) return toast.error("لا يوجد رصيد كافي في مصدر التحويل");
     setSaving(true);
     const treasuryPayload = {
@@ -1153,7 +1149,7 @@ function UsdConvertModal({ onClose }: { onClose: () => void }) {
           </div>
           {needsMerchant && (
             <div className="form-group"><label>التاجر</label>
-              <SearchableSelect value={form.merchant_id} onChange={(v) => set("merchant_id", v)} options={activeMerchants.map((m) => ({ value: m.id, label: m.merchant_name }))} placeholder="اختر..." />
+              <SearchableSelect value={form.merchant_id} onChange={(v) => set("merchant_id", v)} options={activeOptions(merchants, (m) => m.merchant_name)} placeholder="اختر..." />
             </div>
           )}
           {form.source_type && (!needsMerchant || form.merchant_id) && (

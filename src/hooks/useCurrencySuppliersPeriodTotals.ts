@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { cairoToday } from "@/lib/approvalFines";
 import { useLive } from "@/lib/db";
 import { computeCurrencySupplierStatsByCurrency } from "@/lib/dashboardCollections";
+import { isActive } from "@/lib/activeFilter";
 import { isDateInSummaryPeriod, type SummaryPeriod } from "@/lib/summaryPeriod";
 
 type CurrencySupplier = {
@@ -24,24 +25,20 @@ type CurrencySupplierTransaction = {
   cancelled_at?: string | null;
 };
 
-/** نفس منطق كارت موردي العملة الأصلي بعد فلترة tx_date للفترة المختارة. */
+/** إجماليات دفتر الموردين للفترة المختارة مع عدّ الموردين النشطين. */
 export function useCurrencySuppliersPeriodTotals(period: SummaryPeriod) {
   const { rows: suppliers } = useLive<CurrencySupplier>("currency_suppliers");
   const { rows: transactions } = useCompleteFinancialTable<CurrencySupplierTransaction>("currency_supplier_transactions");
   const todayISO = cairoToday();
 
   return useMemo(() => {
-    const activeSupplierIds = new Set(
-      suppliers
-        .filter((supplier) => (supplier.status || "نشط") === "نشط")
-        .map((supplier) => supplier.id),
-    );
+    const supplierIds = new Set(suppliers.map(({ id }) => id));
     const periodTransactions = transactions.filter((transaction) =>
       isDateInSummaryPeriod(transaction.tx_date || transaction.created_at, period, todayISO),
     );
     return {
-      count: activeSupplierIds.size,
-      ...computeCurrencySupplierStatsByCurrency(periodTransactions, activeSupplierIds),
+      count: suppliers.filter(isActive).length,
+      ...computeCurrencySupplierStatsByCurrency(periodTransactions, supplierIds),
     };
   }, [suppliers, transactions, period, todayISO]);
 }

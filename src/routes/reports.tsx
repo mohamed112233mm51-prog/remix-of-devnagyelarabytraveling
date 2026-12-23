@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { isActiveAgent, isActiveCompany } from "@/lib/activeFilter";
+import { isActive, isActiveAgent, isActiveCompany } from "@/lib/activeFilter";
 import { CASH_BOX_SETTLEMENT_PERMISSION_KEY, usePerm } from "@/hooks/usePerm";
 import { CurrencyLines } from "@/components/CurrencyLines";
 import { CancelTransactionButton } from "@/components/CancelTransactionButton";
@@ -19,7 +19,7 @@ import {
   useLive,
   type UsdTreasuryTransaction,
 } from "@/lib/db";
-import { type CurrencySupplierTrade, type ReportsData, type ReportTab, type ScopedReportsData } from "@/lib/reportsData";
+import { type CurrencySupplierReference, type CurrencySupplierTrade, type ReportsData, type ReportTab, type ScopedReportsData } from "@/lib/reportsData";
 import { REPORT_QUERY_KEY, useReportsData } from "@/hooks/useReportsData";
 import { computeServiceExecutionDistribution, normalizeServiceType } from "@/lib/serviceDistribution";
 import { summarizeExpenses, summarizeCurrencySupplierTrades, computeTreasurySummary, activeCashBoxes, summarizeMerchantReport, summarizeInvestorReport, summarizeUsdTreasuryPeriod, formatCurrencyMap, CurrencyMap } from "@/lib/financialSummary";
@@ -938,7 +938,8 @@ function MerchantsReport({ inRange, data: rd }: SectionProps) {
     () => summarizeMerchantReport({ merchants, transactions: txns, companyTransactions: cTxns, collections, usdRows: usdTreasury, splits: paymentSplits, inRange }),
     [merchants, txns, cTxns, collections, usdTreasury, paymentSplits, inRange],
   );
-  const data = rpt.rows;
+  const activeMerchantIds = useMemo(() => new Set(merchants.filter(isActive).map(({ id }) => id)), [merchants]);
+  const data = rpt.rows.filter(({ id }) => activeMerchantIds.has(id));
 
   // ⚠️ الرسوم البيانية تقبل رقماً واحداً لكل شريحة — لذا نعرض EGP فقط
   // (وليس دمج EGP+USD+LYD في قيمة واحدة). العملات الأخرى تُعرض في الجدول
@@ -976,7 +977,7 @@ function MerchantsReport({ inRange, data: rd }: SectionProps) {
           { label: "إجمالي الوارد", value: <CurrencyLines map={totIn} />, tone: "green" },
           { label: "إجمالي الصادر", value: <CurrencyLines map={totOut} />, tone: "red" },
           { label: "عمولات 1%", value: <CurrencyLines map={totFee} />, tone: "gold" },
-          { label: "عدد التجار", value: fmtNum(merchants.length) },
+          { label: "عدد التجار", value: fmtNum(activeMerchantIds.size) },
         ]} />
 
         <ChartsGrid>
@@ -1613,8 +1614,8 @@ function TreasuriesReport({ inRange }: { inRange: (d: string | null | undefined)
   const settlementPerm = usePerm(CASH_BOX_SETTLEMENT_PERMISSION_KEY);
   const { rows: boxes, loading } = useLive<CashBoxRow>("cash_boxes");
   const { rows: cTxns } = useLive<CurrencySupplierTrade>("currency_supplier_transactions");
-  const { rows: cSuppliers } = useLive<CurrencySupplier>("currency_suppliers" as any);
-  const supplierNameOf = useMemo(() => new Map(cSuppliers.map((s) => [s.id, s.name])), [cSuppliers]);
+  const { rows: cSuppliers } = useLive<CurrencySupplierReference>("currency_suppliers");
+  const supplierNameOf = useMemo(() => new Map(cSuppliers.filter(isActive).map((s) => [s.id, s.name])), [cSuppliers]);
   const active = useMemo(() => activeCashBoxes(boxes), [boxes]);
   // كل حسابات الخزائن وأسعار الصرف من المحرك الموحد في src/lib/financialSummary.ts.
   const summary = useMemo(
@@ -1986,11 +1987,9 @@ function CashBoxReconcileModal({ box, onClose }: { box: CashBoxRow; onClose: () 
 
 
 // ---------- CURRENCY SUPPLIERS (buy / sell currency) ----------
-type CurrencySupplier = { id: string; name: string };
-
 function CurrencySuppliersReport({ inRange, data }: SectionProps) {
   const { currencySuppliers: suppliers, supplierTransactions: txns } = data;
-  const nameOf = useMemo(() => new Map(suppliers.map((s) => [s.id, s.name])), [suppliers]);
+  const nameOf = useMemo(() => new Map(suppliers.filter(isActive).map((s) => [s.id, s.name])), [suppliers]);
 
   const filtered = useMemo(() => txns.filter((t) => inRange(t.tx_date)), [txns, inRange]);
 

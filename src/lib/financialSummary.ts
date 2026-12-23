@@ -1810,6 +1810,7 @@ export function summarizeCompanyReport(input: {
  * لا خلط بين EGP/USD/LYD في أي إجمالي.
  */
 export type MerchantReportRow = {
+  id: string;
   name: string;
   incoming: CurrencyMap;
   outgoing: CurrencyMap;
@@ -1849,7 +1850,8 @@ export function summarizeMerchantReport(input: {
     totalOut.merge(totals.totalOutgoing);
     totalFee.merge(totals.totalCommission);
     return {
-      name: (m as any).merchant_name,
+      id: m.id,
+      name: m.merchant_name,
       incoming: totals.totalIncoming,
       outgoing: totals.totalOutgoing,
       collected: totals.totalCollected,
