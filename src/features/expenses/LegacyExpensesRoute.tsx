@@ -143,7 +143,7 @@ function ExpenseForm({ initial, onDone }: { initial?: Expense; onDone?: () => vo
   // Per-source balance preview based on chosen splits
   const balanceWarnings = useMemo(() => {
     if (initial) return [] as string[]; // edit doesn't deduct again
-    const err = validateSplitOutflows(filterValidSplits(splits), balances, merchants);
+    const err = validateSplitOutflows(filterValidSplits(splits), balances, merchants, (row) => row.currency !== "EGP");
     return err ? [err] : [];
   }, [splits, balances, initial, merchants]);
 
@@ -194,9 +194,14 @@ function ExpenseForm({ initial, onDone }: { initial?: Expense; onDone?: () => vo
     if (Math.abs(splitsDiff) > 0.5) {
       return toast.error(`إجمالي وسائل الدفع (${fmtDL(splitsTotal)}) لا يساوي إجمالي المصروف (${fmtDL(totalAmount)})`);
     }
-    const balanceErr = validateSplitOutflows(valid, balances, merchants);
-    const merchantDbErr = await assertMerchantOutflowsAllowed(valid);
-    if (merchantDbErr) return toast.error(merchantDbErr);
+    const balanceErr = validateSplitOutflows(valid, balances, merchants, (row) => row.currency !== "EGP");
+    // Expense merchant collections are posted in EGP by the existing ledger.
+    // Do not widen foreign-currency credit without an explicit currency link.
+    const foreignMerchantSplits = valid.filter((row) => row.source === "merchant" && row.currency !== "EGP");
+    if (foreignMerchantSplits.length > 0) {
+      const merchantDbErr = await assertMerchantOutflowsAllowed(foreignMerchantSplits);
+      if (merchantDbErr) return toast.error(merchantDbErr);
+    }
 
     if (balanceErr) return toast.error(balanceErr);
 

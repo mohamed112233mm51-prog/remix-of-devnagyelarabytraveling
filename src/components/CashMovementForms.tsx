@@ -105,9 +105,6 @@ export function AgentCashOutForm({ initialAgentId, onDone }: { initialAgentId?: 
     const currencyErr = validateSingleCurrency(valid);
     if (currencyErr) return toast.error(currencyErr);
 
-    const merchantDbErr = await assertMerchantOutflowsAllowed(valid);
-    if (merchantDbErr) return toast.error(merchantDbErr);
-
     const companyBoxError = valid.find((r) =>
       r.source === "company" && !resolveCompanyCashBoxForSplit(cashBoxes, r.currency, r.method)
     );
@@ -217,6 +214,8 @@ export function MerchantCashOutForm({ initialMerchantId, onDone }: { initialMerc
     const currencyErr = validateSingleCurrency(valid);
     if (currencyErr) return toast.error(currencyErr);
 
+    // Keep the funded-only check for transfers between merchants: the legacy
+    // form does not persist a linked debit for the funding merchant.
     const merchantDbErr = await assertMerchantOutflowsAllowed(valid);
     if (merchantDbErr) return toast.error(merchantDbErr);
 
@@ -321,9 +320,6 @@ export function CompanySupplyForm({ initialCompanyId, onDone }: { initialCompany
     const selectedCurrency = singleCurrencyOrError(valid);
     const currencyErr = validateSingleCurrency(valid);
     if (currencyErr) return toast.error(currencyErr);
-
-    const merchantDbErr = await assertMerchantOutflowsAllowed(valid);
-    if (merchantDbErr) return toast.error(merchantDbErr);
 
     // Aggregate for company_transactions metadata row (kept for ledger display).
     let instapay = 0, cash = 0, merchantWallet = 0, merchantPhysical = 0;

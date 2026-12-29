@@ -716,9 +716,6 @@ function TxModal({
       // EGP leaves the company / merchants → guard balances only if there are payments.
       if (validForCheck.length > 0) {
         const balanceErr = validateSplitOutflows(validForCheck, balances, merchants);
-    const merchantDbErr = await assertMerchantOutflowsAllowed(validForCheck);
-    if (merchantDbErr) return toast.error(merchantDbErr);
-
         if (balanceErr) return toast.error(balanceErr);
       }
     } else {
@@ -958,12 +955,15 @@ function CashMovementModal({
 
     // ==== Balance guard (outflow only) ====
     if (isOut) {
-      // Merchant legs use the shared guard (per-merchant per-currency balances).
-      const merchantErr = validateSplitOutflows(validSplits, balances, merchants);
-    const merchantDbErr = await assertMerchantOutflowsAllowed(validSplits);
-    if (merchantDbErr) return toast.error(merchantDbErr);
-
-      if (merchantErr) return toast.error(merchantErr);
+      // EGP merchant payments can create debt. Keep the funded-only policy
+      // for legacy foreign-currency collections until ledger attribution is reviewed.
+      const balanceErr = validateSplitOutflows(validSplits, balances, merchants, (row) => row.currency !== "EGP");
+      const foreignMerchantSplits = validSplits.filter((row) => row.source === "merchant" && row.currency !== "EGP");
+      if (foreignMerchantSplits.length > 0) {
+        const merchantDbErr = await assertMerchantOutflowsAllowed(foreignMerchantSplits);
+        if (merchantDbErr) return toast.error(merchantDbErr);
+      }
+      if (balanceErr) return toast.error(balanceErr);
       // Company legs: check the resolved cash box balance for THIS currency.
       for (const r of validSplits) {
         if (r.source !== "company") continue;

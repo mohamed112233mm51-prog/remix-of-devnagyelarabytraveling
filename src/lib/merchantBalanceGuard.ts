@@ -1,10 +1,9 @@
 /**
  * DB-backed merchant (تاجر كاش) balance guard.
  *
- * The UI guard in `balanceGuard.ts` is fast but reads client caches. This
- * module is the FINAL authority: right before writing any outflow it asks the
- * database (full history, no pagination limits) whether the merchant actually
- * has enough balance. `merchant_available_balance` mirrors the statement's
+ * Legacy funded-only preflight. Supported linked merchant payouts can be
+ * made on account (including a negative balance) without calling this RPC.
+ * Retain this check only for existing flows that do not safely support credit. `merchant_available_balance` mirrors the statement's
  * `buildMerchantMovements` rules, including merchant InstaPay and collection
  * currencies from payment_splits. The UI guard uses that same statement ledger.
  *
@@ -84,7 +83,7 @@ export async function checkMerchantBalance(
 }
 
 /**
- * Central guard for any form that spends from merchant sources.
+ * Live balance check for explicitly funded-only merchant outflows.
  * Aggregates per merchant + currency first, then validates each against the DB.
  * Returns the first Arabic error message, or null when everything is covered.
  */

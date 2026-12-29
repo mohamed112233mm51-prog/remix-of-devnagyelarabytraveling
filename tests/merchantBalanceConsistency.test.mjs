@@ -99,7 +99,7 @@ async function verify(expected, merchantId = mid) {
     if (merchantId === mid && want > 0) {
       assert.equal(guard.validateSplitOutflows([split(want, currency)], balances, []), null);
       assert.equal(await rpcGuard().checkMerchantBalance(mid, currency, want), null);
-      assert.match(guard.validateSplitOutflows([split(want + 0.01, currency)], balances, []), /غير كاف/);
+      assert.match(guard.validateSplitOutflows([split(want + 0.01, currency)], balances, [], () => true), /غير كاف/);
       assert.match(await rpcGuard().checkMerchantBalance(mid, currency, want + 0.01), /غير كاف/);
     }
   }
@@ -219,11 +219,11 @@ for (const [name, input, expected] of cases) test(name, async () => {
   await verify(expected);
 });
 
-test("both guards aggregate repeated payment rows before allowing the outflow", async () => {
+test("legacy funded-only guards aggregate repeated payment rows before allowing the outflow", async () => {
   await seed({ transactions: [tx(10, { merchant_cash_net_amount: 10000 })] });
   const { data, balances } = await verify({ EGP: 10000 });
   const requests = [split(6000), split(5000)];
-  assert.match(clientGuard(data).validateSplitOutflows(requests, balances, []), /غير كاف/);
+  assert.match(clientGuard(data).validateSplitOutflows(requests, balances, [], () => true), /غير كاف/);
   assert.match(await rpcGuard().assertMerchantOutflowsAllowed(requests), /غير كاف/);
 });
 test("merchant isolation excludes other merchants' funds and splits", async () => {
@@ -289,7 +289,9 @@ function companyForm(data, companyStatus = "نشط", merchantStatus = "نشط") 
     react, "react/jsx-runtime": { jsx, jsxs: jsx },
     "@tanstack/react-router": { createFileRoute: () => options => ({ options }) },
     "@/lib/db": { ...db, useLive: () => ({ rows: [], loading: false }), useDropdownOptions: () => [] },
-    "@/lib/balanceGuard": clientGuard(data), "@/lib/merchantBalanceGuard": rpcGuard(),
+    "@/lib/balanceGuard": clientGuard(data), "@/lib/merchantBalanceGuard": {
+      assertMerchantOutflowsAllowed: () => { throw Error("Company payout must not call the funded-only RPC"); },
+    },
     "@/lib/financialEngine": engine, "@/lib/merchantCounterparty": counterpart,
     "@/components/PaymentSplits": widget,
     "@/lib/activeFilter": loadTsModule("src/lib/activeFilter.ts"),
@@ -309,9 +311,9 @@ function companyForm(data, companyStatus = "نشط", merchantStatus = "نشط") 
       merchants: [{ id: mid, merchant_name: "تاجر", status: merchantStatus, supports_cash_wallet: true }], agents: [], onDone: () => { done++; } });
   };
   render();
-  return { calls, messages, get done() { return done; }, async save(amount) {
+  return { calls, messages, get done() { return done; }, async save(amount, currency = "EGP") {
     cells[0] = { ...cells[0], company_id: id(90) };
-    cells[1] = [split(amount)];
+    cells[1] = [split(amount, currency)];
     render();
     await nodes(tree).find(n => n.props["data-confirm-save"]).props.onClick();
   } };
@@ -347,20 +349,212 @@ test("actual company form passes corrected balance and sends parent plus merchan
   assert.equal(mirror.paid, -7200);
   assert.equal(call.atomicExtraRows.filter(row => row.table === "payment_splits").length, 1);
 });
-test("actual company form rejects a real shortfall before calling the financial engine", async () => {
+for (const currency of ["EGP", "USD", "LYD"]) {
+  test(`actual company form allows payment from zero merchant balance in ${currency}`, async () => {
+    const form = companyForm(await liveData());
+    await form.save(7200, currency);
+    assert.equal(form.calls.length, 1);
+    assert.equal(form.done, 1);
+    const call = form.calls[0];
+    assert.equal(call.atomicParent.payload.total_paid, 7200);
+    assert.equal(call.atomicParent.payload.payment_currency, currency);
+    const mirror = call.atomicExtraRows.find(row => row.table === "transactions").row;
+    assert.equal(mirror.merchant_id, mid);
+    assert.equal(mirror.currency, currency);
+    assert.equal(mirror.source_service_id, call.atomicParent.id);
+    assert.equal(mirror.paid, -7200);
+    // The same existing canonical posting reduces the merchant ledger exactly
+    // once, without a synthetic opening deposit or cross-currency offset.
+    await seed({ transactions: [tx(11, { currency, paid: -7200,
+      source_service_type: mirror.source_service_type, source_service_id: mirror.source_service_id })] });
+    await verify({ [currency]: -7200 });
+  });
+}
+
+test("actual company form allows a real shortfall and leaves the merchant in debt", async () => {
   await seed({ transactions: [tx(10)], payment_splits: [insta(30, 10, 1000)] });
   const form = companyForm(await liveData());
   await form.save(7200);
-  assert.equal(form.calls.length, 0);
-  assert.equal(form.done, 0);
-  assert.match(form.messages.at(-1), /غير كاف/);
+  assert.equal(form.calls.length, 1);
+  assert.equal(form.done, 1);
+  const mirror = form.calls[0].atomicExtraRows.find(row => row.table === "transactions").row;
+  await seed({ transactions: [tx(11, { source_service_type: mirror.source_service_type, paid: mirror.paid })] });
+  await verify({ EGP: -6200 });
 });
-test("actual company form also blocks a stale positive UI balance using the live database check", async () => {
-  await seed({ transactions: [tx(10)], payment_splits: [insta(30, 10, 10000)] });
-  const stale = await liveData();
+
+test("actual company form accepts a merchant already in debt", async () => {
   await seed({ merchant_cash_collections: [tx(40, { amount: 9000 })] });
-  const form = companyForm(stale);
+  const form = companyForm(await liveData());
   await form.save(7200);
+  assert.equal(form.calls.length, 1);
+  const mirror = form.calls[0].atomicExtraRows.find(row => row.table === "transactions").row;
+  await seed({ transactions: [tx(11, { source_service_type: mirror.source_service_type, paid: mirror.paid })] });
+  await verify({ EGP: -16200 });
+});
+
+test("shared preflight accepts any merchant balance but still blocks a short company box in mixed payment", async () => {
+  const { data, balances } = await verify({});
+  const guard = clientGuard(data);
+  const cashSplit = { ...split(350), source: "company", merchant_id: "", method: "company_cash" };
+  balances.companyBalanceByMethodCurrency.set("company_cash|EGP", {
+    cashBoxId: id(71), cashBoxName: "نقدي الشركة", currency: "EGP", currencyName: "جنيه",
+    balance: 300, calculatedBalance: 300,
+  });
+  assert.equal(guard.validateSplitOutflows([split(8400), split(200)], balances, []), null);
+  assert.match(guard.validateSplitOutflows([split(8400), cashSplit], balances, []), /غير كاف/);
+  assert.match(guard.validateSplitOutflows([split(8400, "USD")], balances, [], row => row.currency !== "EGP"), /غير كاف/);
+  assert.equal(guard.validateSplitOutflows([split(8400), { ...cashSplit, amount: "300" }], balances, []), null);
+});
+
+function cashMovementForm(data, formName, fundingSplits, recipient = id(90)) {
+  const calls = [], messages = [];
+  const merchant = { id: mid, merchant_name: "تاجر", status: "نشط", supports_cash_wallet: true };
+  const rows = {
+    merchants: [merchant, { ...merchant, id: otherMid }],
+    agents: [{ id: recipient, name: "وكيل", status: "نشط" }],
+    issuing_companies: [{ id: recipient, company_name: "شركة", status: "نشط" }],
+    cash_boxes: [],
+  };
+  const react = { useMemo: fn => fn(), useState: value => [value, () => {}] };
+  const jsx = (type, props) => ({ type, props: props || {} });
+  const activeFilter = loadTsModule("src/lib/activeFilter.ts");
+  const idempotency = loadTsModule("src/lib/financialIdempotency.ts", { "@/integrations/supabase/client": {} });
+  const atomic = loadTsModule("src/lib/financialAtomic.ts", {
+    "@/integrations/supabase/client": {}, "@/lib/financialIdempotency": idempotency,
+  });
+  const engine = { postMovement: async args => { calls.push(args); return { ok: true }; } };
+  const counterpart = loadTsModule("src/lib/merchantCounterparty.ts", {
+    "@/lib/db": db, "@/lib/financialEngine": engine, "@/lib/financialIdempotency": idempotency, "@/lib/financialAtomic": atomic,
+  });
+  const widget = loadTsModule("src/components/PaymentSplits.tsx", {
+    react, "react/jsx-runtime": { jsx, jsxs: jsx }, "@/lib/directTransferPaymentMethod": {}, "@/lib/activeFilter": activeFilter,
+  });
+  const forms = loadTsModule("src/components/CashMovementForms.tsx", {
+    react, "react/jsx-runtime": { jsx, jsxs: jsx },
+    sonner: { toast: { loading() {}, success() {}, error: value => messages.push(value) } },
+    "@/lib/db": { ...db, useLive: table => ({ rows: rows[table] || [], loading: false }) },
+    "@/components/inputs/SearchableSelect": {}, "@/components/inputs/DateInput": {},
+    "@/hooks/usePersistentState": { usePersistentState: (key, initial) => [key.endsWith(":splits") ? fundingSplits : initial, () => {}, () => {}] },
+    "@/lib/activeFilter": activeFilter, "@/lib/financialEngine": engine,
+    "@/lib/financialIdempotency": { ...idempotency, getOrCreateFinancialOperationId: () => id(99) },
+    "@/lib/merchantCounterparty": counterpart, "@/lib/balanceGuard": clientGuard(data),
+    "@/lib/merchantBalanceGuard": rpcGuard(), "@/components/PaymentSplits": widget,
+  });
+  const tree = forms[formName]({ initialAgentId: recipient, initialCompanyId: recipient, initialMerchantId: recipient });
+  const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : node && typeof node === "object" ? [node, ...nodes(node.props?.children)] : [];
+  return { calls, messages, save: () => nodes(tree).find(n => n.props["data-confirm-save"]).props.onClick() };
+}
+
+for (const [formName, mirrorType] of [
+  ["AgentCashOutForm", "merchant_cash_out_to_agent"],
+  ["CompanySupplyForm", "merchant_cash_out_to_company"],
+]) {
+  test(`${formName} posts a zero-balance merchant debit with its existing linked parent`, async () => {
+    const form = cashMovementForm(await liveData(), formName, [split(1000)]);
+    await form.save();
+    assert.equal(form.calls.length, 1);
+    assert.equal(form.messages.length, 0);
+    const call = form.calls[0];
+    const mirror = call.atomicExtraRows.find(row => row.table === "transactions").row;
+    assert.equal(mirror.source_service_type, mirrorType);
+    assert.equal(mirror.source_service_id, call.operationId);
+    assert.equal(mirror.merchant_id, mid);
+    assert.equal(mirror.paid, -1000);
+    assert.equal(call.splits[0].cashBoxId, null);
+  });
+}
+test("legacy merchant-to-merchant form retains funded-only and same-account restrictions", async () => {
+  const other = cashMovementForm(await liveData(), "MerchantCashOutForm", [split(1000)], otherMid);
+  await other.save();
+  assert.equal(other.calls.length, 0);
+  assert.match(other.messages.at(-1), /غير كاف/);
+  const self = cashMovementForm(await liveData(), "MerchantCashOutForm", [split(1000)], mid);
+  await self.save();
+  assert.equal(self.calls.length, 0);
+  assert.match(self.messages.at(-1), /نفس الحساب/);
+});
+
+function supplierForm(data, formName, kind, currency, amount) {
+  const cells = [], calls = [], messages = [];
+  let cursor = 0, tree, saved = 0;
+  const react = {
+    useEffect() {}, useMemo: fn => fn(), useState: initial => {
+      const index = cursor++;
+      if (!(index in cells)) cells[index] = typeof initial === "function" ? initial() : initial;
+      return [cells[index], value => { cells[index] = typeof value === "function" ? value(cells[index]) : value; }];
+    },
+  };
+  const jsx = (type, props) => ({ type, props: props || {} });
+  const activeFilter = loadTsModule("src/lib/activeFilter.ts");
+  const idempotency = loadTsModule("src/lib/financialIdempotency.ts", { "@/integrations/supabase/client": {} });
+  const atomic = loadTsModule("src/lib/financialAtomic.ts", {
+    "@/integrations/supabase/client": {}, "@/lib/financialIdempotency": idempotency,
+  });
+  const widget = loadTsModule("src/components/PaymentSplits.tsx", {
+    react, "react/jsx-runtime": { jsx, jsxs: jsx }, "@/lib/directTransferPaymentMethod": {}, "@/lib/activeFilter": activeFilter,
+  });
+  const path = "src/features/currency-suppliers/LegacyCurrencySupplierStatementRoute.tsx";
+  const source = read(path);
+  const ast = ts.createSourceFile("supplier.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const deps = Object.fromEntries(ast.statements.filter(ts.isImportDeclaration).map(n => [n.moduleSpecifier.text, {}]));
+  Object.assign(deps, {
+    react, "react/jsx-runtime": { jsx, jsxs: jsx }, "react-dom": { createPortal: node => node },
+    "@tanstack/react-router": { createFileRoute: () => options => ({ options }) },
+    "@/lib/db": db, "@/lib/activeFilter": activeFilter, "@/lib/balanceGuard": clientGuard(data),
+    "@/lib/merchantBalanceGuard": rpcGuard(), "@/components/PaymentSplits": widget,
+    "@/lib/financialIdempotency": { ...idempotency, getOrCreateFinancialOperationId: () => id(99) },
+    "@/lib/financialAtomic": { ...atomic, executeFinancialAtomic: async args => { calls.push(args); return { ok: true }; } },
+    "@/lib/financialAudit": { logCreate: async () => {} },
+    "@/lib/executionProfit": { lockPendingExecutionsForCurrency: async () => {}, lockPendingExpensesForCurrency: async () => {} },
+    sonner: { toast: { loading() {}, success() {}, error: message => messages.push(message) } },
+  });
+  const code = ts.transpileModule(source + "\nexport { TxModal, CashMovementModal };", {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", "document", code)(name => deps[name], mod, mod.exports, { body: {} });
+  const props = {
+    supplierId: id(90), kind,
+    boxes: [{ id: id(71), name: "خزينة دولار", currency: "USD", balance: 0, is_active: true, method_key: "company_usd" }],
+    merchants: [{ id: mid, merchant_name: "تاجر", status: "نشط", supports_cash_wallet: true }],
+    onClose() {}, onSaved() { saved++; },
+  };
+  const render = () => { cursor = 0; tree = mod.exports[formName](props); };
+  render();
+  if (formName === "TxModal") {
+    // Buy 10 USD at 50 EGP, funded entirely by the merchant.
+    cells[1] = "10"; cells[2] = "50"; cells[3] = String(amount);
+    cells[9] = [split(amount, "EGP")];
+  } else {
+    cells[0] = currency; cells[1] = String(amount); cells[6] = [split(amount, currency)];
+  }
+  render();
+  const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : node && typeof node === "object" ? [node, ...nodes(node.props?.children)] : [];
+  return { calls, messages, get saved() { return saved; }, save: () => nodes(tree).find(n => n.props["data-confirm-save"]).props.onClick() };
+}
+
+for (const [formName, kind] of [["TxModal", "شراء عملة"], ["CashMovementModal", "دفع نقدية"]]) {
+  test(`${kind} paid by a cash merchant at zero creates its linked EGP debit in one atomic request`, async () => {
+    const form = supplierForm(await liveData(), formName, kind, "EGP", 500);
+    await form.save();
+    assert.equal(form.calls.length, 1);
+    assert.equal(form.saved, 1);
+    assert.equal(form.messages.length, 0);
+    const call = form.calls[0];
+    const parent = call.rows.find(row => row.table === "currency_supplier_transactions").row;
+    const merchant = call.rows.find(row => row.table === "merchant_cash_collections").row;
+    assert.equal(merchant.source_service_id, parent.id);
+    assert.equal(merchant.source_service_type, "currency_supplier");
+    assert.equal(merchant.merchant_id, mid);
+    assert.equal(merchant.opening_currency, "EGP");
+    assert.equal(merchant.amount, 500);
+    assert.equal(call.rows.filter(row => row.table === "payment_splits" && row.row.cash_box_id === null).length, 1);
+  });
+}
+
+test("foreign currency supplier payout keeps its funded-only guard", async () => {
+  const form = supplierForm(await liveData(), "CashMovementModal", "دفع نقدية", "USD", 100);
+  await form.save();
   assert.equal(form.calls.length, 0);
   assert.match(form.messages.at(-1), /غير كاف/);
 });

@@ -3,9 +3,10 @@ import { useCompleteFinancialTable } from "@/hooks/useCompleteFinancialTables";
  * Centralized balance guard.
  *
  * Single source of truth for "هل وسيلة الدفع تملك رصيداً كافياً؟".
- * Used by every outflow form (company payments, expenses, currency-supplier
- * buy/sell, USD treasury conversions, etc.) to prevent saving operations
- * that would over-draw a cash box / merchant balance.
+ * Company cash boxes must never be overdrawn. Merchant accounts are ledgers
+ * of amounts due to/from the merchant and can go negative on supported payouts.
+ * A caller can explicitly retain the legacy funded-only check for an existing
+ * flow whose merchant ledger linkage does not safely support credit.
  *
  * Rule 7 from the spec: incoming-only movements (agent collections, deposits,
  * opening balances, supplier deliveries) are NEVER blocked — callers simply
@@ -270,18 +271,20 @@ function methodSourceLabel(method: string, _merchantName?: string): string {
 const fmt = fmtBalance;
 
 /**
- * Aggregate split rows by funding source, then ensure each source has enough
- * balance to cover the total requested from it.
+ * Aggregate split rows by funding source, then enforce the available balance
+ * of company-owned boxes. Merchant payouts are on account by default.
  *
  * Returns null if all good, otherwise the first Arabic error message:
  *   "رصيد وسيلة الدفع (اسم الوسيلة) غير كافٍ. الرصيد الحالي: X، المبلغ المطلوب: Y"
  *
- * Company and merchant outflows are grouped by source and currency.
+ * Legacy funded-only merchant flows can opt in per split; the existing
+ * merchant balance calculation remains read-only.
  */
 export function validateSplitOutflows(
   splits: PaymentSplitRow[],
   balances: SourceBalances,
   merchants: Merchant[],
+  requireMerchantBalance: (split: PaymentSplitRow) => boolean = () => false,
 ): string | null {
   const usedInsta = new Map<string, number>(); // key: "company"
   const usedCompany = new Map<string, { method: string; currency: string; amount: number; row: PaymentSplitRow }>();
@@ -302,7 +305,7 @@ export function validateSplitOutflows(
         row: current?.row || r,
       });
     }
-    else if (r.source === "merchant" && r.merchant_id) {
+    else if (r.source === "merchant" && r.merchant_id && requireMerchantBalance(r)) {
       const currency = normalizeCurrency(r.currency);
       const key = `${r.merchant_id}|${currency}`;
       const current = usedMerchant.get(key);

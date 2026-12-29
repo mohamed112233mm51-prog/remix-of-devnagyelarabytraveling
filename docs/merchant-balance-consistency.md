@@ -1,5 +1,10 @@
 # Merchant balance and payment validation
 
+> Historical November 2026 balance parity change. The later [merchant credit
+> payment policy](merchant-credit-payments.md) removes the funded-only preflight
+> from supported payments; the canonical balance function and ledger rules below
+> remain unchanged.
+
 The existing transaction/collection/conversion ledgers are the source of posted
 money. `financialSummary.ts` builds merchant statement movements and aggregates
 them for statements and cards. `useSourceBalances` now calls that same aggregator
