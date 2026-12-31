@@ -62,6 +62,7 @@ function setup(seed = [base], page = null) {
     "@/lib/confirm": { confirmDialog: async message => { confirmations.push(message); return confirm; } },
     "@/hooks/usePerm": { checkPerm: (_p, a, key) => a || key === "service_price_search" },
     "@/hooks/useAuth": { useAuth: () => ({ permissions: {}, isAdmin: admin }) },
+    "@/lib/pricingRuleKey": loadTsModule("src/lib/pricingRuleKey.ts"),
     "@/lib/pricingMatch": { PRICING_CURRENCIES: ["EGP", "USD", "LYD"], currencyShortLabel: code => code === "USD" ? "$" : code === "LYD" ? "د.ل" : "ج.م" },
     "@/components/PriceLookup": { PriceLookup: "price-lookup" }, "lucide-react": icons,
     "@/hooks/usePersistentState": persistent,

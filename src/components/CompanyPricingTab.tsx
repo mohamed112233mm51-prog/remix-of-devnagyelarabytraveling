@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { confirmDialog } from "@/lib/confirm";
 import { checkPerm } from "@/hooks/usePerm";
 import { useAuth } from "@/hooks/useAuth";
+import { pricingRuleKey } from "@/lib/pricingRuleKey";
 import type { PricingRule } from "@/lib/pricingMatch";
 import { currencyShortLabel, PRICING_CURRENCIES } from "@/lib/pricingMatch";
 import { PriceLookup } from "@/components/PriceLookup";
@@ -202,14 +203,7 @@ function CompanyPricingEditor({ companyId, tierPages }: CompanyPricingProps) {
       delete payload.agent_price;
 
       // Duplicate check on matching factors (empty matches empty only)
-      const matchFields: (keyof Row)[] = [
-        "service_type","agent_tier","departure_from","destination",
-        "airline","approval_company_id","status","passenger_type",
-      ];
-      const dup = rules.find((r) =>
-        r.id !== draft.id &&
-        matchFields.every((f) => ((r as any)[f] ?? null) === ((draft as any)[f] ?? null))
-      );
+      const dup = rules.find((r) => r.id !== draft.id && pricingRuleKey(r) === pricingRuleKey(draft));
       if (dup) {
         const newCompanyPrice = Number(payload.company_price) || 0;
         const newAgentPrice = computeAgentPrice(draft);

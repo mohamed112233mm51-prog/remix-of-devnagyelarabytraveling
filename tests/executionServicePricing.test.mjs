@@ -184,7 +184,7 @@ test("manual buttons use the existing most-specific resolver and read-only prici
     { company_id: "c1", service_type: "تذكرة", agent_tier: "A", company_price: 100, agent_price: 120, currency: "EGP" },
     { company_id: "c1", service_type: "تذكرة", agent_tier: "A", passenger_type: "طفل", destination: "بنغازي", company_price: 70, agent_price: 85, currency: "LYD" },
   ];
-  const { resolveAgentPrice } = loadTsModule("src/lib/pricingMatch.ts", { "@/integrations/supabase/client": { supabase: { from(table) {
+  const { resolveAgentPrice } = loadTsModule("src/lib/pricingMatch.ts", { "./pricingRuleKey": loadTsModule("src/lib/pricingRuleKey.ts"), "@/integrations/supabase/client": { supabase: { from(table) {
     assert.equal(table, "company_pricing_rules"); const filters = [];
     const q = { select() { return q; }, eq(k, v) { filters.push([k, v]); return q; }, then(resolve) { reads.push(filters); return Promise.resolve({ data: rules.filter(r => filters.every(([k, v]) => r[k] === v)) }).then(resolve); } }; return q;
   } } } });

@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import { mappedPassengerValue, passengerOptionLabel, type PassengerContext } from "../passengerClassification.ts";
 import type { ImportSpec } from "./specs";
+import type { PricingImportContext } from "./pricingImportContext";
 
 const EXECUTION_TEMPLATE_DATA_ROWS = 500;
 
@@ -157,7 +158,44 @@ async function downloadExecutionTemplate(spec: ImportSpec, context: PassengerCon
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-export function downloadTemplate(spec: ImportSpec, passengerContext?: PassengerContext) {
+/** The first sheet is the import sheet, as with all other data imports.
+ * No dummy record can be imported accidentally. The second sheet documents
+ * the current exact application values, copied from the existing sources. */
+export function buildPricingTemplate(spec: ImportSpec, context: PricingImportContext) {
+  const headers = spec.fields.map(f => f.label + (f.required ? " *" : ""));
+  const workbook = XLSX.utils.book_new();
+  workbook.Workbook = { Views: [{ RTL: true }] };
+  const sheet = XLSX.utils.aoa_to_sheet([headers]);
+  sheet["!cols"] = headers.map(h => ({ wch: Math.max(18, h.length + 5) }));
+  XLSX.utils.book_append_sheet(workbook, sheet, "تسعير الخدمات");
+  const instructions = XLSX.utils.aoa_to_sheet([
+    ["تعليمات نموذج تسعير الخدمات"],
+    ["كل صف يمثل قاعدة تسعير واحدة للشركة والخدمة والشريحة والعوامل المحددة."],
+    ["الأعمدة بعلامة * إلزامية. اترك العوامل الاختيارية فارغة فقط إذا كان السعر عامًا."],
+    ["انسخ القيم من ورقة القوائم، ولا تكتب شركات أو خيارات غير موجودة."],
+    ["نوع العمولة: percentage (نسبة) أو fixed (مبلغ ثابت). اكتب 10 لنسبة 10%، وليس 10%."],
+    ["عند ترك العمولة فارغة تكون صفرًا ونوعها نسبة، والعملة الافتراضية EGP."],
+    ["سعر الوكيل يحسبه النظام تلقائيًا؛ لا يوجد عمود لسعر الوكيل."],
+    ["القواعد بنفس عوامل المطابقة الموجودة مسبقًا تُتجاوز ولا تُستبدل."],
+  ]);
+  instructions["!cols"] = [{ wch: 110 }];
+  XLSX.utils.book_append_sheet(workbook, instructions, "تعليمات");
+  const lists = spec.fields.filter(f => f.enum || f.lookup === "company");
+  const values = lists.map(f => f.lookup === "company"
+    ? [...new Set(context.companies.filter(c => [...context.companyLookup.values()].includes(c.id)).map(c => c.company_name))]
+    : f.enum ?? []);
+  const listSheet = XLSX.utils.aoa_to_sheet([lists.map(f => f.label), ...Array.from({ length: Math.max(0, ...values.map(v => v.length)) }, (_, i) => values.map(v => v[i] ?? ""))]);
+  listSheet["!cols"] = lists.map(() => ({ wch: 25 }));
+  XLSX.utils.book_append_sheet(workbook, listSheet, "القوائم");
+  return workbook;
+}
+
+export function downloadTemplate(spec: ImportSpec, passengerContext?: PassengerContext, pricingContext?: PricingImportContext) {
+  if (spec.id === "company_pricing_rules") {
+    if (!pricingContext) throw new Error("تعذر تحميل قوائم التسعير.");
+    XLSX.writeFile(buildPricingTemplate(spec, pricingContext), `نموذج_${spec.id}.xlsx`);
+    return;
+  }
   if (spec.id === "executions") {
     if (!passengerContext) throw new Error("انتظر تحميل إعدادات نوع المسافر ثم أعد المحاولة.");
     void downloadExecutionTemplate(spec, passengerContext).catch(error => {

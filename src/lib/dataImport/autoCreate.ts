@@ -31,6 +31,7 @@ export async function autoCreateMissingLookups(
   lookups: Lookups,
 ): Promise<{ lookups: Lookups; created: Record<string, number> }> {
   const created: Record<string, number> = {};
+  if (spec.createMissingLookups === false) return { lookups, created };
   // Collect missing names per kind
   const missing: Record<LookupKind, Map<string, string>> = {
     agent: new Map(), company: new Map(), merchant: new Map(), investor: new Map(),

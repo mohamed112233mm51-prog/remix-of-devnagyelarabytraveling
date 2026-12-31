@@ -32,14 +32,14 @@ export async function batchInsert(
         if (e2) failed++;
         else if (d2?.id) {
           insertedIds.push(d2.id);
-          patchLive(table as any, { type: "insert", row: { ...r, id: d2.id, created_at: new Date().toISOString() } });
+          if (table !== "company_pricing_rules") patchLive(table as any, { type: "insert", row: { ...r, id: d2.id, created_at: new Date().toISOString() } });
         }
       }
     } else if (Array.isArray(data)) {
       for (let j = 0; j < data.length; j++) {
         const id = (data[j] as any).id;
         insertedIds.push(id);
-        patchLive(table as any, { type: "insert", row: { ...chunk[j], id, created_at: new Date().toISOString() } });
+        if (table !== "company_pricing_rules") patchLive(table as any, { type: "insert", row: { ...chunk[j], id, created_at: new Date().toISOString() } });
       }
     }
     onProgress(Math.min(i + chunk.length, rows.length), rows.length);
@@ -55,7 +55,7 @@ export async function recordBatch(opts: {
   userEmail: string | null;
   insertedIds: string[];
 }) {
-  await supabase.from("import_batches" as any).insert({
+  const { error } = await supabase.from("import_batches" as any).insert({
     import_type: opts.importType,
     target_table: opts.targetTable,
     file_name: opts.fileName,
@@ -63,6 +63,7 @@ export async function recordBatch(opts: {
     rows_inserted: opts.insertedIds.length,
     inserted_ids: opts.insertedIds,
   });
+  if (opts.targetTable === "company_pricing_rules" && error) throw new Error(error.message);
 }
 
 export async function undoBatch(batchId: string, table: string, ids: string[]) {
@@ -81,8 +82,19 @@ export async function undoBatch(batchId: string, table: string, ids: string[]) {
     } else {
       for (let i = 0; i < ids.length; i += 200) {
         const chunk = ids.slice(i, i + 200);
-        await supabase.from(table as any).delete().in("id", chunk);
-        for (const id of chunk) patchLive(table as any, { type: "delete", row: { id } });
+        if (table === "company_pricing_rules") {
+          const { error } = await supabase.from("company_pricing_rules").delete().in("id", chunk);
+          if (error) throw error;
+          // RLS can silently delete zero rows. Do not mark the batch as undone
+          // unless all its imported IDs are confirmed absent.
+          const remaining = await supabase.from("company_pricing_rules").select("id").in("id", chunk);
+          if (remaining.error || !Array.isArray(remaining.data) || remaining.data.length) {
+            throw new Error(remaining.error?.message || "تعذر التحقق من حذف أسعار الدفعة.");
+          }
+        } else {
+          await supabase.from(table as any).delete().in("id", chunk);
+          for (const id of chunk) patchLive(table as any, { type: "delete", row: { id } });
+        }
       }
     }
   }

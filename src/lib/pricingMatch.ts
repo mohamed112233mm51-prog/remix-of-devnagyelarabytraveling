@@ -18,7 +18,8 @@ export type PricingRule = {
   currency: string;
 };
 
-export const PRICING_CURRENCIES = ["EGP", "USD", "LYD"] as const;
+import { PRICING_CURRENCIES } from "./pricingRuleKey";
+export { PRICING_CURRENCIES };
 export type PricingCurrency = (typeof PRICING_CURRENCIES)[number];
 
 /** Short currency symbol used inline next to a price value. */

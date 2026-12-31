@@ -15,7 +15,7 @@ export type Lookups = {
   investor: Map<string, string>;
 };
 
-const norm = (s: any) =>
+export const normalizeImportText = (s: any) =>
   String(s ?? "")
     .replace(/[\u064B-\u065F\u0670]/g, "")
     .replace(/[إأآا]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
@@ -46,6 +46,18 @@ function parseNum(v: any): number | null {
   return isNaN(n) ? null : n;
 }
 
+// Strict money/commission parsing: never convert text, percent strings, or
+// malformed numbers into zero. Arabic digits and normal thousands separators work.
+function parseStrictNumber(raw: unknown): number | null {
+  const s = String(raw).trim()
+    .replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, c => String(c.charCodeAt(0) - 0x6f0))
+    .replace(/٫/g, ".").replace(/٬/g, ",");
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(s)) return null;
+  const n = Number(s.replace(/,/g, ""));
+  return Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER ? n : null;
+}
+
 function coerceField(
   f: FieldSpec,
   raw: any,
@@ -65,15 +77,15 @@ function coerceField(
     case "lookup": {
       const map = f.lookup ? lookups[f.lookup] : null;
       if (!map) return { ok: false, message: `بحث غير معروف` };
-      const id = map.get(norm(raw));
+      const id = map.get(normalizeImportText(raw));
       if (!id) {
-        if (f.required) return { ok: false, message: `"${String(raw).trim()}" غير موجود في ${f.label}` };
+        if (f.required || f.strict) return { ok: false, message: `"${String(raw).trim()}" غير موجود في ${f.label}` };
         return { ok: true, value: null, column };
       }
       return { ok: true, value: id, column };
     }
     case "number": {
-      const n = parseNum(raw);
+      const n = f.strict ? parseStrictNumber(raw) : parseNum(raw);
       if (n === null) return { ok: false, message: `قيمة "${f.label}" ليست رقمًا صحيحًا` };
       return { ok: true, value: n, column };
     }
@@ -88,13 +100,15 @@ function coerceField(
       return { ok: true, value: d, column };
     }
     case "boolean": {
-      const s = norm(raw);
+      const s = normalizeImportText(raw);
       return { ok: true, value: ["true", "1", "نعم", "yes", "y", "مفعل", "مفعله"].includes(s), column };
     }
     default: {
       const value = String(raw).trim().slice(0, 1000);
-      if (Array.isArray(f.enum) && f.enum.length > 0) {
-        const allowed = f.enum.find((candidate) => norm(candidate) === norm(value));
+      if (Array.isArray(f.enum) && (f.enum.length > 0 || f.strict)) {
+        const alias = Object.entries(f.valueAliases ?? {}).find(([key]) => normalizeImportText(key) === normalizeImportText(value))?.[1] ?? value;
+        const matches = f.enum.filter(candidate => normalizeImportText(candidate) === normalizeImportText(alias));
+        const allowed = f.enum.includes(alias) ? alias : (f.strict && matches.length !== 1 ? undefined : matches[0]);
         if (!allowed) {
           return { ok: false, message: `قيمة "${f.label}" يجب أن تكون واحدة من: ${f.enum.join("، ")}` };
         }
@@ -122,8 +136,15 @@ export function validateRows(
     let out: Record<string, any> = {};
     let rowOk = true;
 
+    const usedHeaders = new Set<string>();
     for (const f of spec.fields) {
       const header = mapping[f.key];
+      if (spec.exactHeaders && header && usedHeaders.has(header)) {
+        errors.push({ row: rowNum, field: f.key, label: f.label, message: "لا يمكن ربط نفس العمود بأكثر من حقل." });
+        rowOk = false;
+        continue;
+      }
+      if (header) usedHeaders.add(header);
       const raw = header ? srcRow[header] : undefined;
       const r = coerceField(f, raw, lookups);
       if (!r.ok) {

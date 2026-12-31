@@ -38,7 +38,9 @@ export function suggestMapping(spec: ImportSpec, headers: string[]): Record<stri
     for (const h of headers) {
       if (used.has(h)) continue;
       let score = 0;
-      for (const c of candidates) score = Math.max(score, similarity(c, h));
+      for (const c of candidates) score = Math.max(score, spec.exactHeaders
+        ? Number(norm(c).replace(/\s*\*$/, "") === norm(h).replace(/\s*\*$/, ""))
+        : similarity(c, h));
       if (!best || score > best.score) best = { h, score };
     }
     if (best && best.score >= 0.6) {

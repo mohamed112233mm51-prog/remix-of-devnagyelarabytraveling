@@ -1,3 +1,4 @@
+import { pricingImportSpec } from "./pricingImportSpec.ts";
 import { EXECUTION_PASSENGER_TYPES, deriveEgyptianPassengerData } from "./executionImportConfig.ts";
 
 // Smart import specs: target tables, columns, synonyms (Arabic), validation hints.
@@ -13,6 +14,8 @@ export type FieldSpec = {
   dbColumn?: string;      // override the resulting DB column (e.g. agent_id)
   default?: any;
   example?: any;          // value used in the downloadable template example row
+  strict?: boolean;      // reject ambiguous/invalid nonempty values
+  valueAliases?: Record<string, string>;
   enum?: string[];        // allowed values (for normalisation)
 };
 
@@ -21,6 +24,8 @@ export type ImportSpec = {
   label: string;          // Arabic title
   table: string;          // target Supabase table
   fields: FieldSpec[];
+  createMissingLookups?: boolean;
+  exactHeaders?: boolean;
   // Optional final transformation after mapping/coercion.
   transformRow?: (row: Record<string, any>) => Record<string, any>;
   // Optional custom example rows. Keys are FieldSpec.key values.
@@ -74,6 +79,7 @@ const baseMerchant: FieldSpec = {
 };
 
 export const IMPORT_SPECS: ImportSpec[] = [
+  pricingImportSpec,
   {
     id: "agents", label: "الوكلاء", table: "agents",
     fields: [

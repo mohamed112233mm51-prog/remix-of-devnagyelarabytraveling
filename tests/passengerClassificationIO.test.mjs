@@ -135,7 +135,7 @@ test("actual OCR client replaces the provider label with the shared mapping and 
 for (const [category, national_id] of [["female", "29001010100020"], ["child_under_12", "31601010100010"], ["young", "31401010100010"]]) test(`the ${category} exact label selects the existing company price rule without a parallel pricing path`, async () => {
   const value = core.resolvePassengerType({ national_id, travel_date: "2026-10-19" }, context).value;
   const rule = { id: "mapped-price", company_id: "company", service_type: "خدمة", agent_tier: "A", passenger_type: value, company_price: 100, agent_price: 125, currency: "USD" };
-  const pricing = loadTsModule("src/lib/pricingMatch.ts", {
+  const pricing = loadTsModule("src/lib/pricingMatch.ts", { "./pricingRuleKey": loadTsModule("src/lib/pricingRuleKey.ts"),
     "@/integrations/supabase/client": { supabase: { from(table) {
       assert.equal(table, "company_pricing_rules");
       const q = { select() { return q; }, eq() { return q; }, then(resolve) { return Promise.resolve(resolve({ data: [{ ...rule, id: "generic", passenger_type: null, agent_price: 90 }, rule], error: null })); } };

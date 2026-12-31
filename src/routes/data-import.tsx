@@ -17,6 +17,8 @@ import { batchInsert, recordBatch, undoBatch } from "@/lib/dataImport/insert";
 import { downloadTemplate } from "@/lib/dataImport/templates";
 import { autoCreateMissingLookups } from "@/lib/dataImport/autoCreate";
 import { patchLive } from "@/lib/db";
+import { PRICING_IMPORT_ID, withPricingImportOptions } from "@/lib/dataImport/pricingImportSpec";
+import { loadPricingImportContext, type PricingImportContext } from "@/lib/dataImport/pricingImportContext";
 
 export const Route = createFileRoute("/data-import")({
   component: DataImportPage,
@@ -30,7 +32,9 @@ const norm = (s: any) =>
 
 function DataImportPage() {
   const classification = usePassengerClassification();
-  const { isAdmin, user } = useAuth();
+  const { isAdmin, user, roles } = useAuth();
+  // import_batches is admin-only under the existing RLS policy.
+  const canImportPricing = roles.includes("admin");
   const { view: canView, create: canImport, delete: canUndo } = usePerm("data_import");
   const allowed = isAdmin || canView;
   const { rows: agents } = useLive<Agent>("agents");
@@ -46,21 +50,30 @@ function DataImportPage() {
   const [progress, setProgress] = useState(0);
   const [importing, setImporting] = useState(false);
   const [batches, setBatches] = useState<any[]>([]);
+  const [pricingContext, setPricingContext] = useState<PricingImportContext | null>(null);
+  const [loadingPricing, setLoadingPricing] = useState(false);
+  const importBusy = useRef(false);
+  const pricing = specId === PRICING_IMPORT_ID;
 
-  const spec = useMemo(() => { const base = specId ? getSpec(specId) : undefined; return base ? withPassengerClassificationSpec(base, classification.data) : undefined; }, [specId, classification.data]);
+  const spec = useMemo(() => {
+    const base = specId ? getSpec(specId) : undefined;
+    if (!base) return undefined;
+    return pricing ? (pricingContext ? withPricingImportOptions(base, pricingContext.options) : undefined)
+      : withPassengerClassificationSpec(base, classification.data);
+  }, [specId, pricing, pricingContext, classification.data]);
 
   const lookups: Lookups = useMemo(() => ({
     agent: new Map(agents.map((a) => [norm(a.name), a.id])),
-    company: new Map(companies.map((c) => [norm(c.company_name), c.id])),
+    company: pricing && pricingContext ? pricingContext.companyLookup : new Map(companies.map((c) => [norm(c.company_name), c.id])),
     merchant: new Map(merchants.map((m) => [norm(m.merchant_name), m.id])),
     investor: new Map(investors.map((i) => [norm(i.investor_name), i.id])),
-  }), [agents, companies, merchants, investors]);
+  }), [agents, companies, merchants, investors, pricing, pricingContext]);
 
   const [existingKeys, setExistingKeys] = useState<Set<string>>(new Set());
   useEffect(() => {
     if (!spec) return;
     setExistingKeys(new Set());
-    if (!spec.dedupeKey) return;
+    if (!spec.dedupeKey || pricing) return;
     (async () => {
       const { data } = await (supabase.from(spec.table as any) as any).select("*").limit(5000);
       if (Array.isArray(data)) {
@@ -72,7 +85,7 @@ function DataImportPage() {
         setExistingKeys(s);
       }
     })();
-  }, [spec?.id]);
+  }, [spec?.id, pricing]);
 
   const loadBatches = async () => {
     const { data } = await (supabase.from("import_batches" as any) as any)
@@ -83,8 +96,8 @@ function DataImportPage() {
 
   const validation = useMemo(() => {
     if (!spec || !parsed) return null;
-    return validateRows(spec, parsed.rows, mapping, lookups, existingKeys);
-  }, [spec, parsed, mapping, lookups, existingKeys]);
+    return validateRows(spec, parsed.rows, mapping, lookups, pricingContext && pricing ? pricingContext.existingKeys : existingKeys);
+  }, [spec, parsed, mapping, lookups, existingKeys, pricing, pricingContext]);
 
   if (!allowed) {
     return (
@@ -96,7 +109,17 @@ function DataImportPage() {
     );
   }
 
-  const onPickType = (id: string) => {
+  const onPickType = async (id: string) => {
+    if (loadingPricing) return;
+    if (id === PRICING_IMPORT_ID) {
+      if (!canImportPricing) return toast.error("استيراد التسعير متاح للمسؤول فقط وفق صلاحيات سجل الاستيراد.");
+      setLoadingPricing(true);
+      try { setPricingContext(await loadPricingImportContext()); }
+      catch (e: any) { toast.error(e?.message || "تعذر تحميل بيانات التسعير"); return; }
+      finally { setLoadingPricing(false); }
+    } else {
+      setPricingContext(null);
+    }
     setSpecId(id);
     setFile(null); setParsed(null); setMapping({});
     setStep(2);
@@ -116,25 +139,42 @@ function DataImportPage() {
   };
 
   const runImport = async () => {
-    if (!spec || !parsed) return;
-    if (!(isAdmin || canImport)) {
+    if (!spec || !parsed || importBusy.current) return;
+    if (!(isAdmin || canImport) || (pricing && !canImportPricing)) {
       toast.error("لا تملك صلاحية تنفيذ الاستيراد");
       return;
     }
     if (!(await confirmDialog(`تأكيد استيراد البيانات إلى "${spec.label}"؟ سيتم إضافتها كسجلات حقيقية داخل النظام.`, { confirmLabel: "استيراد", cancelLabel: "إلغاء" }))) return;
+    if (importBusy.current) return;
+    importBusy.current = true;
     setImporting(true);
     setProgress(0);
     let insertedIds: string[] = [];
     let failed = 0;
     let createdMsg = "";
     try {
-      const currentSpec = withPassengerClassificationSpec(spec, spec.id === "executions" ? await classification.getCurrent(true) : undefined);
-      const { created } = await autoCreateMissingLookups(spec, parsed.rows, mapping, lookups);
+      let currentSpec = withPassengerClassificationSpec(spec, spec.id === "executions" ? await classification.getCurrent(true) : undefined);
+      let currentLookups = lookups;
+      let currentKeys = existingKeys;
+      if (pricing) {
+        const fresh = await loadPricingImportContext();
+        currentSpec = withPricingImportOptions(spec, fresh.options);
+        currentLookups = { ...lookups, company: fresh.companyLookup };
+        currentKeys = fresh.existingKeys;
+        const freshPreview = validateRows(currentSpec, parsed.rows, mapping, currentLookups, currentKeys);
+        setPricingContext(fresh);
+        // Never insert a changed set of rows without showing it for confirmation.
+        if (JSON.stringify(freshPreview) !== JSON.stringify(validation)) {
+          toast.error("تغيرت قواعد التسعير أو القوائم. راجع المعاينة ثم أعد التأكيد.");
+          return;
+        }
+      }
+      const { created } = await autoCreateMissingLookups(currentSpec, parsed.rows, mapping, currentLookups);
       createdMsg = Object.entries(created)
         .map(([k, n]) => `${n} ${k === "agent" ? "وكيل" : k === "company" ? "شركة" : k === "merchant" ? "تاجر" : "مستثمر"}`)
         .join("، ");
 
-      const v2 = validateRows(currentSpec, parsed.rows, mapping, lookups, existingKeys);
+      const v2 = validateRows(currentSpec, parsed.rows, mapping, currentLookups, currentKeys);
       if (!v2.validRows.length) {
         toast.error("لا توجد صفوف صالحة للاستيراد");
         setImporting(false);
@@ -165,6 +205,10 @@ function DataImportPage() {
         }
       }
 
+      if (pricing && !insertedIds.length) {
+        toast.error("لم يُحفظ أي سعر. راجع الصلاحيات والبيانات ثم حاول مرة أخرى.");
+        return;
+      }
       await recordBatch({
         importType: spec.id,
         targetTable: spec.table,
@@ -199,16 +243,19 @@ function DataImportPage() {
         (createdMsg ? ` — وأُنشئ تلقائيًا: ${createdMsg}` : ""),
       );
       await loadBatches();
-      setStep(1); setSpecId(null); setFile(null); setParsed(null); setMapping({});
+      setStep(1); setSpecId(null); setFile(null); setParsed(null); setMapping({}); setPricingContext(null);
     } catch (e: any) {
-      toast.error(e?.message || "فشل الاستيراد");
+      toast.error(pricing && insertedIds.length
+        ? `تمت إضافة ${insertedIds.length} سعرًا، لكن تعذر إكمال سجل الاستيراد: ${e?.message || "خطأ غير معروف"}`
+        : e?.message || "فشل الاستيراد");
     } finally {
+      importBusy.current = false;
       setImporting(false);
     }
   };
 
   const handleUndo = async (b: any) => {
-    if (!(isAdmin || canUndo)) {
+    if (!(isAdmin || canUndo) || (b.target_table === PRICING_IMPORT_ID && !canImportPricing)) {
       toast.error("لا تملك صلاحية التراجع عن الاستيراد");
       return;
     }
@@ -235,7 +282,7 @@ function DataImportPage() {
     <div style={{ padding: "16px 0", display: "grid", gridTemplateColumns: "1fr 320px", gap: 16 }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <Stepper step={step} />
-        {step === 1 && <TypePicker onPick={onPickType} />}
+        {step === 1 && <TypePicker onPick={onPickType} canImportPricing={canImportPricing} loadingPricing={loadingPricing} />}
         {step === 2 && spec && (
           <FileStep spec={spec} file={file} onFile={onFile} onBack={() => setStep(1)} />
         )}
@@ -258,6 +305,7 @@ function DataImportPage() {
             progress={progress}
             onBack={() => setStep(3)}
             onRun={runImport}
+            pricingContext={pricingContext}
           />
         )}
       </div>
@@ -289,13 +337,13 @@ function Stepper({ step }: { step: number }) {
   );
 }
 
-function TypePicker({ onPick }: { onPick: (id: string) => void }) {
+function TypePicker({ onPick, canImportPricing, loadingPricing }: { onPick: (id: string) => void; canImportPricing: boolean; loadingPricing: boolean }) {
   const classification = usePassengerClassification();
   return (
     <div className="card" style={{ padding: 16 }}>
       <h3 style={{ marginBottom: 12, fontSize: 16, fontWeight: 800 }}>اختر نوع البيانات</h3>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 12 }}>
-        {IMPORT_SPECS.map((s) => (
+        {IMPORT_SPECS.filter(s => s.id !== PRICING_IMPORT_ID || canImportPricing).map((s) => (
           <div key={s.id}
             style={{
               border: "1px solid var(--border)", borderRadius: 12, padding: 14,
@@ -312,13 +360,21 @@ function TypePicker({ onPick }: { onPick: (id: string) => void }) {
             <div style={{ fontSize: 12, color: "var(--text3)" }}>{s.fields.length} حقل</div>
             <div style={{ display: "flex", gap: 8, marginTop: "auto" }}>
               <button
+                disabled={loadingPricing}
                 onClick={() => onPick(s.id)}
                 style={{ flex: 1, padding: "8px 10px", background: "var(--primary)", color: "#fff", border: 0, borderRadius: 8, fontWeight: 700, cursor: "pointer", fontSize: 13 }}
               >
-                استيراد
+                {loadingPricing && s.id === PRICING_IMPORT_ID ? "تحميل القوائم…" : "استيراد"}
               </button>
               <button
-                onClick={async () => { try { downloadTemplate(s, s.id === "executions" ? await classification.getCurrent(true) : undefined); } catch (error: any) { toast.error(error?.message || "تعذر تحميل إعدادات نوع المسافر"); } }}
+                onClick={async () => {
+                  try {
+                    if (s.id === PRICING_IMPORT_ID) {
+                      const context = await loadPricingImportContext();
+                      downloadTemplate(withPricingImportOptions(s, context.options), undefined, context);
+                    } else downloadTemplate(s, s.id === "executions" ? await classification.getCurrent(true) : undefined);
+                  } catch (error: any) { toast.error(error?.message || "تعذر تحميل النموذج"); }
+                }}
                 title="تحميل النموذج"
                 style={{ padding: "8px 10px", background: "var(--bg3)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 8, cursor: "pointer", display: "grid", placeItems: "center" }}
               >
@@ -419,14 +475,19 @@ function MappingStep({ spec, headers, mapping, setMapping, onBack, onNext }: {
   );
 }
 
-function PreviewStep({ spec, parsed, validation, importing, progress, onBack, onRun }: {
+function PreviewStep({ spec, parsed, validation, importing, progress, onBack, onRun, pricingContext }: {
   spec: ImportSpec; parsed: ParsedFile;
   validation: { validRows: any[]; errors: RowError[]; duplicates: number; totalRows: number };
   importing: boolean; progress: number;
   onBack: () => void; onRun: () => void;
+  pricingContext: PricingImportContext | null;
 }) {
   const { validRows, errors, duplicates, totalRows } = validation;
-  const cols = Object.keys(validRows[0] || {}).slice(0, 6);
+  const pricing = spec.id === PRICING_IMPORT_ID;
+  const cols = pricing ? spec.fields.map(f => f.dbColumn || f.key) : Object.keys(validRows[0] || {}).slice(0, 6);
+  const companyNames = new Map(pricingContext?.companies.map(c => [c.id, c.company_name]) || []);
+  const display = (r: Record<string, any>, column: string) => pricing && ["company_id", "approval_company_id"].includes(column)
+    ? companyNames.get(r[column]) || "" : String(r[column] ?? "");
   return (
     <div className="card" style={{ padding: 16 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
@@ -448,6 +509,8 @@ function PreviewStep({ spec, parsed, validation, importing, progress, onBack, on
         <Stat label="أخطاء" value={errors.length} color="var(--red)" />
         <Stat label="مكررة" value={duplicates} color="var(--gold)" />
       </div>
+
+      {pricing && <p style={{ fontSize: 12, marginBottom: 12, color: "var(--text2)" }}>استيراد إضافي فقط: القواعد المكررة تُتجاوز، والأسعار الحالية لا تُستبدل. الخانات الاختيارية الفارغة تعني جميع القيم. سعر الوكيل يُحسب تلقائيًا بواسطة النظام.</p>}
 
       {importing && (
         <div style={{ marginBottom: 14 }}>
@@ -492,12 +555,12 @@ function PreviewStep({ spec, parsed, validation, importing, progress, onBack, on
           <div style={{ overflow: "auto", border: "1px solid var(--border)", borderRadius: 8, maxHeight: 320 }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
               <thead style={{ background: "var(--bg3)", position: "sticky", top: 0 }}>
-                <tr>{cols.map((c) => <th key={c} style={{ padding: 8, textAlign: "right" }}>{c}</th>)}</tr>
+                <tr>{cols.map((c) => <th key={c} style={{ padding: 8, textAlign: "right" }}>{pricing ? spec.fields.find(f => (f.dbColumn || f.key) === c)?.label : c}</th>)}</tr>
               </thead>
               <tbody>
                 {validRows.slice(0, 20).map((r, i) => (
                   <tr key={i} style={{ borderTop: "1px solid var(--border)" }}>
-                    {cols.map((c) => <td key={c} style={{ padding: 8 }}>{String(r[c] ?? "")}</td>)}
+                    {cols.map((c) => <td key={c} style={{ padding: 8 }}>{display(r, c)}</td>)}
                   </tr>
                 ))}
               </tbody>
@@ -527,7 +590,7 @@ function BatchesPanel({ batches, onUndo }: { batches: any[]; onUndo: (b: any) =>
         {batches.map((b) => (
           <div key={b.id} style={{ padding: 10, background: "var(--bg3)", borderRadius: 8, border: "1px solid var(--border)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-              <div style={{ fontWeight: 700, fontSize: 13 }}>{b.import_type}</div>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>{getSpec(b.import_type)?.label || b.import_type}</div>
               <div style={{ fontSize: 11, color: "var(--text3)" }}>{new Date(b.created_at).toLocaleString("ar-EG")}</div>
             </div>
             <div style={{ fontSize: 12, color: "var(--text2)", margin: "4px 0" }}>{b.rows_inserted} سجل — {b.file_name || ""}</div>
