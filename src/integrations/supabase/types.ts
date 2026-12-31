@@ -1576,7 +1576,7 @@ export type Database = {
         Returns: Json
       }
       reset_production_business_data: {
-        Args: { p_confirm: string; p_user_id: string }
+        Args: { p_confirm: string; p_user_id: string; p_wipe_core_entities: boolean }
         Returns: Json
       }
       restore_disable_guards: { Args: never; Returns: undefined }

@@ -2654,6 +2654,8 @@ const TABLE_LABELS_AR: Record<string, string> = {
   system_dropdown_options: "إعدادات القوائم",
   app_settings: "إعدادات التطبيق",
   activity_logs: "سجل النشاط",
+  financial_audit_log: "سجل التدقيق المالي",
+  financial_operation_requests: "سجلات طلبات العمليات المالية",
 };
 
 const TYPE_LABELS_AR: Record<string, string> = {
@@ -3243,6 +3245,9 @@ function ProductionCleanupTab() {
 }
 
 const LAUNCH_LABELS: Record<string, string> = {
+  financial_operation_requests: "سجلات طلبات العمليات المالية",
+  financial_audit_log: "سجل التدقيق المالي",
+  investors: "المستثمرون",
   payment_splits: "تقسيمات المدفوعات",
   expense_deductions: "خصومات المصروفات",
   expenses: "المصروفات",
@@ -3269,20 +3274,31 @@ function PrepareForLaunchCard() {
   const qc = useQueryClient();
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [busy, setBusy] = useState(false);
+  const running = React.useRef(false);
   const [result, setResult] = useState<null | Awaited<ReturnType<typeof prepareForLaunch>>>(null);
   const [wipeCore, setWipeCore] = useState(false);
   const [confirmText, setConfirmText] = useState("");
 
   async function run() {
+    if (running.current || !coreReady) return;
+    running.current = true;
     setBusy(true);
     try {
-      const res = await prepareFn({ data: { confirm: "PREPARE", wipeCoreEntities: wipeCore } });
+      const res = await prepareFn({ data: { confirm: "PREPARE", wipeCoreEntities: wipeCore, coreConfirmation: confirmText } });
       setResult(res);
       toast.success("تم تجهيز النظام للنشر بنجاح");
-      qc.invalidateQueries();
+      resetLiveTables();
+      try {
+        for (const key of Object.keys(sessionStorage)) {
+          if (key.startsWith("draft:")) sessionStorage.removeItem(key);
+        }
+      } catch {}
+      await qc.invalidateQueries();
+      await qc.resetQueries();
     } catch (e: any) {
       toast.error(e?.message || "فشل تجهيز النظام");
     } finally {
+      running.current = false;
       setBusy(false);
       setStep(0);
       setConfirmText("");
@@ -3305,7 +3321,7 @@ function PrepareForLaunchCard() {
         <div style={{ display: "flex", gap: 12, padding: 14, background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 12, alignItems: "flex-start" }}>
           <AlertTriangle size={18} color="#B91C1C" style={{ marginTop: 2, flexShrink: 0 }} />
           <div style={{ fontSize: 13, color: "#7F1D1D", lineHeight: 1.7 }}>
-            يحذف جميع البيانات التشغيلية (التقديمات، التنفيذات، المدفوعات، المصروفات، حركات الخزائن، الإشعارات) ويعيد تصفير أرصدة الخزائن.
+            يحذف جميع البيانات التشغيلية وحركات الحسابات وسجلات طلبات العمليات المالية، ويصفّر الأرصدة بما فيها الأرصدة الافتتاحية. يتم إنشاء نسخة احتياطية طارئة أولاً.
             <br />
             <b>يبقى:</b> المستخدمون، الصلاحيات، الإعدادات، القوائم المنسدلة، الخزائن الأساسية، الشعار وبيانات المؤسسة.
           </div>
@@ -3323,7 +3339,7 @@ function PrepareForLaunchCard() {
               تنظيف الكيانات الأساسية
             </div>
             <div style={{ fontSize: 12, color: "#475569", lineHeight: 1.7 }}>
-              يحذف أيضاً: الوكلاء، الشركات الصادرة، تجار الكاش، موردي العملات، وكل البيانات التابعة لهم
+              يحذف أيضاً: الوكلاء، الشركات الصادرة، تجار الكاش، موردي العملات، المستثمرين، وقواعد التسعير وكل البيانات التابعة لهم
               (كشوف الحساب، الأرصدة السابقة، التسعير، الحركات المرتبطة، وسائل الدفع، حركات موردي العملات).
             </div>
           </div>
@@ -3332,7 +3348,7 @@ function PrepareForLaunchCard() {
         {wipeCore && (
           <div style={{ display: "grid", gap: 8, padding: 14, background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 12 }}>
             <div style={{ fontSize: 13, color: "#78350F", lineHeight: 1.7 }}>
-              سيتم حذف الوكلاء والشركات والتجار وموردي العملات وكل البيانات المرتبطة بهم. هذا الإجراء لا يمكن التراجع عنه.
+              سيتم حذف الوكلاء والشركات والتجار وموردي العملات والمستثمرين وقواعد التسعير وكل البيانات المرتبطة بهم. هذا الإجراء لا يمكن التراجع عنه.
               <br />
               اكتب كلمة <b>تأكيد</b> للمتابعة:
             </div>
@@ -3364,8 +3380,8 @@ function PrepareForLaunchCard() {
         <ConfirmModal
           title="تأكيد أول — تجهيز النظام للنشر"
           message={wipeCore
-            ? "سيتم حذف كل البيانات التشغيلية بالإضافة إلى الوكلاء والشركات والتجار وموردي العملات. هل تريد المتابعة؟"
-            : "سيتم حذف كل البيانات التشغيلية مع الاحتفاظ بالكيانات الأساسية. هل تريد المتابعة؟"}
+            ? "سيتم حذف كل البيانات التشغيلية بالإضافة إلى الوكلاء والشركات والتجار وموردي العملات والمستثمرين وقواعد التسعير. هل تريد المتابعة؟"
+            : "سيتم حذف كل البيانات التشغيلية وتصفير أرصدة الحسابات مع الاحتفاظ بالكيانات الأساسية وقواعد التسعير. هل تريد المتابعة؟"}
           confirmLabel="نعم، تابع"
           danger
           onCancel={() => setStep(0)}
@@ -3394,6 +3410,7 @@ function PrepareForLaunchCard() {
                 <span style={{ color: "#065F46", fontWeight: 700 }}>إجمالي السجلات المحذوفة</span>
                 <span style={{ fontWeight: 800, color: "#065F46" }}>{result.totalDeleted}</span>
               </div>
+              <div style={{ fontSize: 13, color: "#065F46" }}>النسخة الاحتياطية الطارئة: تم إنشاؤها • تم تصفير {result.cashBoxesReset} خزنة</div>
               <div style={{ display: "grid", gap: 4, marginTop: 6 }}>
                 {Object.entries(result.summary).map(([k, v]) => (
                   <div key={k} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#F8FAFC", border: "1px solid #E5E7EB", borderRadius: 8, fontSize: 13 }}>
@@ -3481,6 +3498,7 @@ function DemoDataCleanupCard() {
   const [verification, setVerification] = useState<null | Awaited<ReturnType<typeof resetVerification>>>(null);
 
   const total = data?.total ?? 0;
+  const canReset = !!data && (total > 0 || data.needsCashReset);
 
   const labels: Record<string, string> = {
     agents: "الوكلاء",
@@ -3494,13 +3512,15 @@ function DemoDataCleanupCard() {
     merchant_cash_collections: "تحصيلات التجار",
     investor_transactions: "حركات المستثمرين",
     expenses: "المصروفات",
+    financial_operation_requests: "سجلات طلبات العمليات المالية",
+    financial_audit_log: "سجل التدقيق المالي",
     expense_deductions: "خصومات المصروفات",
   };
 
   async function doCleanup() {
     setBusy(true);
     try {
-      const res = await cleanupFn({ data: { createBackup: withBackup } });
+      const res = await cleanupFn({ data: { confirm: RESET_CONFIRM_PHRASE, createBackup: withBackup } });
       setResult(res);
       setVerification({ verification: res.verification, errors: res.errors, ok: res.status === "clean" });
       console.info("[Reset Verification] cleanup", res.verification, res.errors);
@@ -3584,16 +3604,16 @@ function DemoDataCleanupCard() {
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", paddingTop: 8, borderTop: "1px solid #F1F5F9" }}>
           <button
             onClick={() => setConfirmOpen(true)}
-            disabled={busy || total === 0}
+            disabled={busy || !canReset}
             style={{
               display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 22px", borderRadius: 10,
-              background: total === 0 ? "#F1F5F9" : "#dc2626", color: total === 0 ? "#94A3B8" : "#fff",
+              background: !canReset ? "#F1F5F9" : "#dc2626", color: !canReset ? "#94A3B8" : "#fff",
               border: 0, fontWeight: 800, fontSize: 14,
-              cursor: busy || total === 0 ? "not-allowed" : "pointer",
+              cursor: busy || !canReset ? "not-allowed" : "pointer",
             }}
           >
             <Trash2 size={16} />
-            <span>{busy ? "جارٍ التنظيف..." : total === 0 ? "النظام نظيف بالفعل" : `تنظيف النظام للإنتاج (${total})`}</span>
+            <span>{busy ? "جارٍ التنظيف..." : !data ? "التحقق من البيانات غير مكتمل" : !canReset ? "النظام نظيف بالفعل" : `تنظيف النظام للإنتاج (${total})`}</span>
           </button>
           <button
             onClick={runResetVerification}
@@ -3695,6 +3715,7 @@ function DemoDataCleanupCard() {
 const RESET_CONFIRM_PHRASE = "تهيئة الإنتاج نهائياً";
 
 const RESET_LABELS: Record<string, string> = {
+  financial_operation_requests: "سجلات طلبات العمليات المالية",
   payment_splits: "شرائح الدفع",
   financial_audit_log: "سجل التدقيق المالي",
   expense_deductions: "خصومات المصروفات",
@@ -3739,6 +3760,7 @@ function ProductionWizardCard() {
   const [result, setResult] = useState<null | Awaited<ReturnType<typeof productionWipe>>>(null);
 
   const total = preview?.total ?? 0;
+  const canReset = !!preview && (total > 0 || preview.needsCashReset);
 
   async function doWipe() {
     setBusy(true);
@@ -3835,16 +3857,16 @@ function ProductionWizardCard() {
           <button
             type="button"
             onClick={() => { setConfirmText(""); setConfirmOpen(true); }}
-            disabled={busy || total === 0}
+            disabled={busy || !canReset}
             style={{
               display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 22px", borderRadius: 10,
-              background: total === 0 ? "#F1F5F9" : "#dc2626", color: total === 0 ? "#94A3B8" : "#fff",
+              background: !canReset ? "#F1F5F9" : "#dc2626", color: !canReset ? "#94A3B8" : "#fff",
               border: 0, fontWeight: 800, fontSize: 14,
-              cursor: busy || total === 0 ? "not-allowed" : "pointer",
+              cursor: busy || !canReset ? "not-allowed" : "pointer",
             }}
           >
             <Trash2 size={16} />
-            <span>{busy ? "جارٍ التنفيذ..." : total === 0 ? "النظام نظيف بالفعل" : `تهيئة الإنتاج (${total})`}</span>
+            <span>{busy ? "جارٍ التنفيذ..." : !preview ? "التحقق من البيانات غير مكتمل" : !canReset ? "النظام نظيف بالفعل" : `تهيئة الإنتاج (${total})`}</span>
           </button>
         </div>
       </div>

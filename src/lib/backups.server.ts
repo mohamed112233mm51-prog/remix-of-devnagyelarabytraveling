@@ -37,6 +37,8 @@ export const BACKUP_TABLES = [
   // Logs / misc
   "import_batches",
   "activity_logs",
+  "financial_audit_log",
+  "financial_operation_requests",
 ] as const;
 
 export type BackupType = "daily" | "weekly" | "monthly" | "manual" | "emergency" | "restore";
@@ -48,9 +50,11 @@ async function fetchAllRows(table: string): Promise<any[]> {
   let from = 0;
   // Loop with pagination (range) to avoid 1000-row default cap and memory spikes.
   while (true) {
-    const { data, error } = await (supabaseAdmin.from as any)(table)
-      .select("*")
-      .range(from, from + PAGE_SIZE - 1);
+    let query = (supabaseAdmin.from as any)(table).select("*");
+    for (const key of (UPSERT_CONFLICT_KEY[table] ?? "id").split(",")) {
+      query = query.order(key, { ascending: true });
+    }
+    const { data, error } = await query.range(from, from + PAGE_SIZE - 1);
     if (error) throw new Error(`fetch ${table}: ${error.message}`);
     if (!data || data.length === 0) break;
     out.push(...data);
@@ -79,7 +83,9 @@ export async function buildBackupPayload(type: BackupType): Promise<BackupPayloa
       data[t] = rows;
       counts[t] = rows.length;
     } catch (e: any) {
-      // Don't fail the whole backup on one missing table; record empty.
+      // A pre-reset emergency backup must contain every requested table.
+      // Never proceed to deletion on a partial/failed backup.
+      if (type === "emergency") throw e;
       data[t] = [];
       counts[t] = 0;
       console.error(`[backup] skip ${t}: ${e?.message}`);
@@ -160,6 +166,7 @@ export const REFERENCE_TABLES_NO_WIPE: ReadonlySet<string> = new Set([
 const UPSERT_CONFLICT_KEY: Record<string, string> = {
   app_settings: "key",
   user_roles: "user_id,role",
+  financial_operation_requests: "operation_id",
 };
 
 // ---- ROOT-CAUSE FIX (M1 + M1.1) --------------------------------------------
@@ -471,7 +478,7 @@ async function _restoreInner(
   const wipeOrder = [...BACKUP_TABLES].reverse().filter((t) => !REFERENCE_TABLES_NO_WIPE.has(t));
   for (const t of wipeOrder) {
     try {
-      const del = await (supabaseAdmin.from as any)(t).delete().not("id", "is", null);
+      const del = await (supabaseAdmin.from as any)(t).delete().not(UPSERT_CONFLICT_KEY[t] ?? "id", "is", null);
       if (del.error) throw new Error(`wipe: ${del.error.message}`);
     } catch (e: any) {
       summary[t] = { restored: 0, mode: "wipe-insert", error: e?.message ?? String(e) };
@@ -487,6 +494,11 @@ async function _restoreInner(
   // get remapped.
   function rewriteRow(table: string, row: any): any {
     const out = { ...row };
+    // Operation-request ownership is non-null; preserve its original ID if
+    // no matching identity exists, otherwise map it using the existing map.
+    if (table === "financial_operation_requests" && authUserIdMap.has(out.created_by)) {
+      out.created_by = authUserIdMap.get(out.created_by);
+    }
     const mandatoryCols = AUTH_USER_FK_COLUMNS_MANDATORY[table] ?? [];
     for (const col of mandatoryCols) {
       const v = out[col];

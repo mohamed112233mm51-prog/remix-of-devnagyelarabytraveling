@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { Database } from "@/integrations/supabase/types";
+import { RESET_WIPE_TABLES, RESET_PRESERVED_TABLES, requireResetProof } from "./production-reset-contract";
 import {
   AIRLINES as FALLBACK_AIRLINES,
   AUTHORITIES as FALLBACK_AUTHORITIES,
@@ -43,58 +44,12 @@ async function ensureAdmin(supabase: any, userId: string) {
   throw new Response("Forbidden: settings.system_tools permission required", { status: 403 });
 }
 
-const DEMO_TABLES = [
-  "payment_splits",
-  "expense_deductions",
-  "expenses",
-  "investor_transactions",
-  "merchant_cash_collections",
-  "currency_supplier_transactions",
-  "usd_treasury_transactions",
-  "company_transactions",
-  "transactions",
-  "submissions",
-  "executions",
-  "company_pricing_rules",
-  "agents",
-  "issuing_companies",
-  "merchants",
-  "currency_suppliers",
-  "investors",
-  "activity_logs",
-  "import_batches",
-] as const;
-
-type DemoTable = (typeof DEMO_TABLES)[number];
-
 const COMPANY_ACCOUNT_REPORT_TABLES = [
   "company_accounts",
   "issuing_company_accounts",
   "company_services",
   "company_balances",
 ] as const;
-
-const PRODUCTION_DELETE_ORDER: readonly DemoTable[] = [
-  "payment_splits",
-  "expense_deductions",
-  "expenses",
-  "investor_transactions",
-  "merchant_cash_collections",
-  "currency_supplier_transactions",
-  "usd_treasury_transactions",
-  "company_transactions",
-  "transactions",
-  "submissions",
-  "executions",
-  "company_pricing_rules",
-  "investors",
-  "merchants",
-  "currency_suppliers",
-  "issuing_companies",
-  "agents",
-  "activity_logs",
-  "import_batches",
-];
 
 type CleanupErrors = Record<string, string>;
 
@@ -128,21 +83,6 @@ async function countRowsWithValue(sb: ReturnType<typeof admin>, table: string, c
   return count ?? 0;
 }
 
-async function deleteAllRows(sb: ReturnType<typeof admin>, table: string, summary: Record<string, number>, errors: CleanupErrors) {
-  const { count, error } = await sb
-    .from(table as any)
-    .delete({ count: "exact" })
-    .not("id", "is", null);
-  if (error) {
-    summary[table] = 0;
-    errors[table] = error.message;
-    console.error(`[productionCleanup] failed to wipe ${table}:`, error.message);
-    return 0;
-  }
-  summary[table] = count ?? 0;
-  return count ?? 0;
-}
-
 async function countOptionalRows(sb: ReturnType<typeof admin>, table: string, errors?: CleanupErrors) {
   const { count, error } = await sb
     .from(table as any)
@@ -151,23 +91,6 @@ async function countOptionalRows(sb: ReturnType<typeof admin>, table: string, er
     if (!isMissingTableError(error) && errors) errors[table] = error.message;
     return 0;
   }
-  return count ?? 0;
-}
-
-async function deleteOptionalRows(sb: ReturnType<typeof admin>, table: string, summary: Record<string, number>, errors: CleanupErrors) {
-  const { count, error } = await sb
-    .from(table as any)
-    .delete({ count: "exact" })
-    .not("id", "is", null);
-  if (error) {
-    summary[table] = 0;
-    if (!isMissingTableError(error)) {
-      errors[table] = error.message;
-      console.error(`[productionCleanup] failed to wipe ${table}:`, error.message);
-    }
-    return 0;
-  }
-  summary[table] = count ?? 0;
   return count ?? 0;
 }
 
@@ -206,8 +129,11 @@ export const resetVerification = createServerFn({ method: "GET" })
     const sb = admin();
     const errors: CleanupErrors = {};
     const verification = await buildResetVerification(sb, errors);
-    console.info("[Reset Verification]", { verification, errors });
-    return { verification, errors, ok: verification.issuing_companies === 0 && verification.company_related_total === 0 };
+    let remaining = 0;
+    for (const t of RESET_WIPE_TABLES) remaining += await countAllRows(sb, t, errors);
+    const needsCashReset = await cashBoxesNeedReset(sb);
+    console.info("[Reset Verification]", { verification, errors, remaining, needsCashReset });
+    return { verification, errors, ok: Object.keys(errors).length === 0 && remaining === 0 && !needsCashReset && verification.company_related_total === 0 };
   });
 
 export const checkDemoData = createServerFn({ method: "GET" })
@@ -217,16 +143,16 @@ export const checkDemoData = createServerFn({ method: "GET" })
     const sb = admin();
     const counts: Record<string, number> = {};
     let total = 0;
-    for (const t of DEMO_TABLES) {
+    for (const t of RESET_WIPE_TABLES) {
       // Count ALL rows — production cleanup wipes everything in these tables
       // (regardless of is_demo flag), so the UI must reflect real totals.
-      const { count } = await sb
-        .from(t)
-        .select("*", { count: "exact", head: true });
-      counts[t] = count ?? 0;
-      total += count ?? 0;
+      const { count, error } = await sb.from(t).select("*", { count: "exact", head: true });
+      if (error || count === null) throw new Error(`فشل قراءة جدول ${t}: ${error?.message ?? "count unavailable"}`);
+      counts[t] = count;
+      total += count;
     }
-    return { counts, total };
+    const needsCashReset = await cashBoxesNeedReset(sb);
+    return { counts, total, needsCashReset };
   });
 
 const pick = <T,>(arr: T[]) => arr[Math.floor(Math.random() * arr.length)];
@@ -524,138 +450,67 @@ export const deleteDemoData = createServerFn({ method: "POST" })
   });
 
 // ============================================================
-// Production Cleanup — safe pre-release wipe of all demo/test data.
-// - Admin-only (enforced server-side).
-// - Optionally creates an emergency backup snapshot first.
-// - Deletes ALL operational rows regardless of is_demo.
-// - Never touches: profiles, user_roles, app_settings, system_dropdown_options,
-//   backup_logs, storage buckets, or admin users.
+// All destructive production reset entry points use the SAME scoped DB RPC.
+// Legacy tools explicitly request a full wipe; launch preparation can preserve
+// core entities. Old two-argument RPC clients fail closed after migration.
 // ============================================================
+const CONFIRM_PHRASE = "تهيئة الإنتاج نهائياً";
+async function cashBoxesNeedReset(sb: ReturnType<typeof admin>) {
+  const { count, error } = await sb.from("cash_boxes")
+    .select("id", { count: "exact", head: true })
+    .or("balance.neq.0,opening_balance.neq.0,opening_date.not.is.null,opening_note.not.is.null");
+  if (error || count === null) throw new Error("فشل التحقق من أرصدة الخزائن");
+  return count > 0;
+}
+
+
+async function emergencyBackup(userId: string, requested: boolean) {
+  if (!requested) return { ok: false } as { ok: boolean; path?: string; error?: string };
+  try {
+    const mod = await import("./backups.server");
+    const res = await mod.runBackupWithRetry("emergency", userId, 1);
+    return { ok: true, path: res.path } as { ok: boolean; path?: string; error?: string };
+  } catch (e: any) {
+    throw new Error("فشل إنشاء النسخة الاحتياطية الطارئة — تم إلغاء التهيئة قبل حذف أي بيانات. " + (e?.message ?? ""));
+  }
+}
+
+async function runProductionReset(sb: ReturnType<typeof admin>, userId: string, wipeCoreEntities: boolean) {
+  const { data, error } = await sb.rpc("reset_production_business_data", {
+    p_confirm: CONFIRM_PHRASE,
+    p_user_id: userId,
+    p_wipe_core_entities: wipeCoreEntities,
+  });
+  if (error) throw new Error(`فشل تنفيذ التهيئة الذرّية: ${error.message}`);
+  return requireResetProof(data, wipeCoreEntities);
+}
+
 export const productionCleanup = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { createBackup?: boolean } | undefined) => ({
-    createBackup: d?.createBackup !== false,
-  }))
+  .inputValidator((d: { confirm?: string; createBackup?: boolean }) => {
+    if (d?.confirm !== CONFIRM_PHRASE) throw new Error("عبارة التأكيد غير مطابقة");
+    return { createBackup: d.createBackup !== false };
+  })
   .handler(async ({ data, context }) => {
     await ensureAdmin(context.supabase, context.userId);
     const sb = admin();
-
-    // Legacy entry point kept for old UI code, but routed through the same
-    // atomic DB reset as ProductionWizardCard. Backup failure aborts before
-    // touching data.
-    let backup: { ok: boolean; path?: string; error?: string } = { ok: false };
-    if (data.createBackup) {
-      try {
-        const mod = await import("./backups.server");
-        const res = await mod.runBackupWithRetry("emergency", context.userId, 1);
-        backup = { ok: true, path: (res as any)?.path };
-      } catch (e: any) {
-        backup = { ok: false, error: e?.message || "backup failed" };
-        throw new Error(
-          "فشل إنشاء النسخة الاحتياطية الطارئة — تم إلغاء التهيئة قبل حذف أي بيانات. " +
-            (backup.error ?? ""),
-        );
-      }
-    }
-
-    const { data: rpcData, error: rpcErr } = await sb.rpc(
-      "reset_production_business_data" as any,
-      { p_confirm: "تهيئة الإنتاج نهائياً", p_user_id: context.userId } as any,
-    );
-    if (rpcErr) throw new Error(`فشل تنفيذ التهيئة الذرّية: ${rpcErr.message}`);
-
-    const rpcResult: any = rpcData ?? {};
-    const summary: Record<string, number> = rpcResult.deleted ?? {};
-    const rpcRemaining = rpcResult.remaining ?? {};
-    const rpcAgentReferences = Number(rpcRemaining.agentReferences ?? Number.POSITIVE_INFINITY);
-    if (rpcResult.success !== true || Number(rpcRemaining.agents ?? Number.POSITIVE_INFINITY) !== 0 || rpcAgentReferences !== 0) {
-      return {
-        backup,
-        summary,
-        errors: {
-          reset: "فشل تحقق حذف الوكلاء داخل قاعدة البيانات",
-        },
-        verification: await buildResetVerification(sb, {}),
-        companyAccountsDeleted: companyAccountsDeleted(summary),
-        totalDeleted: 0,
-        usersDeleted: 0,
-        remaining: 1,
-        status: "partial" as const,
-        resetProof: rpcResult,
-      };
-    }
+    const backup = await emergencyBackup(context.userId, data.createBackup);
+    const result = await runProductionReset(sb, context.userId, true);
     const errors: CleanupErrors = {};
-    let totalDeleted = 0;
-    for (const [k, v] of Object.entries(summary)) {
-      if (k === "cash_boxes_reset") continue;
-      totalDeleted += Number(v) || 0;
-    }
-
     const verification = await buildResetVerification(sb, errors);
-    let remaining = 0;
-    for (const t of PRODUCTION_DELETE_ORDER) {
-      remaining += await countAllRows(sb, t, errors);
-    }
-    const clean = remaining === 0 && verification.issuing_companies === 0 && verification.company_related_total === 0;
-    console.info("[Reset Verification] production cleanup result", { verification, summary, errors, remaining });
-
     return {
+      ...result,
       backup,
-      summary,
       errors,
       verification,
-      companyAccountsDeleted: companyAccountsDeleted(summary),
-      totalDeleted,
-      usersDeleted: 0, // admins / real users are intentionally preserved
-      remaining,
-      status: clean ? "clean" : "partial",
+      companyAccountsDeleted: companyAccountsDeleted(result.summary),
+      usersDeleted: 0,
+      remaining: result.remainingTotal,
+      status: (Object.keys(errors).length === 0 && verification.company_related_total === 0 ? "clean" : "partial") as "clean" | "partial",
     };
   });
 
-// ============================================================
-// Production Wizard — FULL atomic wipe of all business/operational data.
-// Runs inside a single SECURITY DEFINER Postgres function so the DB
-// either wipes everything or nothing (no partial state).
-// Preserves: profiles, user_roles, app_settings, system_dropdown_options,
-// backup_logs, cash_boxes (as entities — balances reset to 0),
-// and all auth users.
-// ============================================================
 export type WipeCategory = "all";
-
-// Tables the RPC wipes — mirror of reset_production_business_data() body.
-// Used ONLY for the preflight preview and the post-wipe verification.
-export const RESET_WIPE_TABLES = [
-  "payment_splits",
-  "financial_audit_log",
-  "expense_deductions",
-  "expenses",
-  "investor_transactions",
-  "merchant_cash_collections",
-  "currency_supplier_transactions",
-  "usd_treasury_transactions",
-  "company_transactions",
-  "transactions",
-  "submissions",
-  "executions",
-  "company_pricing_rules",
-  "activity_logs",
-  "import_batches",
-  "investors",
-  "merchants",
-  "currency_suppliers",
-  "issuing_companies",
-  "agents",
-] as const;
-
-const PRESERVED_TABLES = [
-  "profiles",
-  "user_roles",
-  "app_settings",
-  "system_dropdown_options",
-  "backup_logs",
-  "cash_boxes",
-] as const;
-
 export const previewProductionReset = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -665,217 +520,56 @@ export const previewProductionReset = createServerFn({ method: "GET" })
     const preserved: Record<string, number> = {};
     let total = 0;
     for (const t of RESET_WIPE_TABLES) {
-      const { count } = await sb.from(t as any).select("*", { count: "exact", head: true });
-      willDelete[t] = count ?? 0;
-      total += count ?? 0;
+      const { count, error } = await sb.from(t).select("*", { count: "exact", head: true });
+      if (error || count === null) throw new Error(`فشل قراءة جدول ${t}: ${error?.message ?? "count unavailable"}`);
+      willDelete[t] = count;
+      total += count;
     }
-    for (const t of PRESERVED_TABLES) {
-      const { count } = await sb.from(t as any).select("*", { count: "exact", head: true });
-      preserved[t] = count ?? 0;
+    for (const t of RESET_PRESERVED_TABLES) {
+      const { count, error } = await sb.from(t).select("*", { count: "exact", head: true });
+      if (error || count === null) throw new Error(`فشل قراءة جدول ${t}: ${error?.message ?? "count unavailable"}`);
+      preserved[t] = count;
     }
-    return { willDelete, preserved, total };
+    const needsCashReset = await cashBoxesNeedReset(sb);
+    return { willDelete, preserved, total, needsCashReset };
   });
-
-const CONFIRM_PHRASE = "تهيئة الإنتاج نهائياً";
 
 export const productionWipe = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { confirm: string; createBackup?: boolean }) => {
-    if (d?.confirm !== CONFIRM_PHRASE) {
-      throw new Error("عبارة التأكيد غير مطابقة");
-    }
+    if (d?.confirm !== CONFIRM_PHRASE) throw new Error("عبارة التأكيد غير مطابقة");
     return { confirm: d.confirm, createBackup: d.createBackup !== false };
   })
   .handler(async ({ data, context }) => {
     await ensureAdmin(context.supabase, context.userId);
     const sb = admin();
-
-    // 1) Mandatory backup. If backup requested and fails → abort without
-    // touching data (spec §9: never start the wipe on a failed backup).
-    let backup: { ok: boolean; path?: string; error?: string } = { ok: false };
-    if (data.createBackup) {
-      try {
-        const mod = await import("./backups.server");
-        const res = await mod.runBackupWithRetry("emergency", context.userId, 1);
-        backup = { ok: true, path: (res as any)?.path };
-      } catch (e: any) {
-        backup = { ok: false, error: e?.message || "backup failed" };
-        throw new Error(
-          "فشل إنشاء النسخة الاحتياطية الطارئة — تم إلغاء التهيئة قبل حذف أي بيانات. " +
-            (backup.error ?? ""),
-        );
-      }
-    }
-
-    // 2) Atomic wipe. The RPC runs in a single transaction inside Postgres,
-    // disables cash-box guards + payment_split triggers, deletes children
-    // → parents, resets cash-box balances, then re-enables triggers. On any
-    // error Postgres rolls the whole function back.
-    // Call through the trusted backend client only: direct browser execution is
-    // revoked at DB level, while the RPC still verifies the admin user id.
-    const { data: rpcData, error: rpcErr } = await sb.rpc(
-      "reset_production_business_data" as any,
-      { p_confirm: data.confirm, p_user_id: context.userId } as any,
-    );
-    if (rpcErr) {
-      throw new Error(`فشل تنفيذ التهيئة الذرّية: ${rpcErr.message}`);
-    }
-    const rpcResult: any = rpcData ?? {};
-    const summary: Record<string, number> = rpcResult.deleted ?? rpcResult ?? {};
-    const rpcRemaining = rpcResult.remaining ?? {};
-    const rpcAgentReferences = Number(rpcRemaining.agentReferences ?? Number.POSITIVE_INFINITY);
-    const rpcAgents = Number(rpcRemaining.agents ?? Number.POSITIVE_INFINITY);
-    if (rpcResult.success !== true || rpcAgents !== 0 || rpcAgentReferences !== 0) {
-      return {
-        backup,
-        summary,
-        totalDeleted: 0,
-        usersDeleted: 0,
-        remaining: rpcRemaining,
-        remainingTotal: Number(rpcResult.remainingTotal ?? 1),
-        preserved: {},
-        adminStillPresent: true,
-        resetProof: rpcResult,
-        status: "partial" as const,
-      };
-    }
-
-    // 3) Post-wipe verification — every business table must be at 0.
-    const verification: Record<string, number> = {};
-    let remainingTotal = 0;
-    for (const t of RESET_WIPE_TABLES) {
-      const { count } = await sb.from(t as any).select("*", { count: "exact", head: true });
-      verification[t] = count ?? 0;
-      remainingTotal += count ?? 0;
-    }
-
-    // 4) Preserved-side sanity: the executing admin, their profile + role,
-    // and dropdown/settings rows must still exist.
-    const preserved: Record<string, number> = {};
-    for (const t of PRESERVED_TABLES) {
-      const { count } = await sb.from(t as any).select("*", { count: "exact", head: true });
-      preserved[t] = count ?? 0;
-    }
-    const { data: meRole } = await sb
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", context.userId)
-      .eq("role", "admin")
-      .maybeSingle();
-    const adminStillPresent = !!meRole;
-
-    let totalDeleted = 0;
-    for (const [k, v] of Object.entries(summary)) {
-      if (k === "cash_boxes_reset") continue;
-      totalDeleted += Number(v) || 0;
-    }
-
-    const status: "clean" | "partial" = remainingTotal === 0
-      && adminStillPresent
-      && verification.agents === 0
-      && Number(rpcResult.remaining?.agents ?? 1) === 0
-      && Number(rpcResult.remaining?.agentReferences ?? 1) === 0
-        ? "clean"
-        : "partial";
-
-    return {
-      backup,
-      summary,
-      totalDeleted,
-      usersDeleted: 0,
-      remaining: verification,
-      remainingTotal,
-      preserved,
-      adminStillPresent,
-      resetProof: {
-        remaining: rpcResult.remaining ?? null,
-        computed: rpcResult.computed ?? null,
-        agentRelatedTables: rpcResult.agent_related_tables ?? [],
-      },
-      status,
-    };
+    const backup = await emergencyBackup(context.userId, data.createBackup);
+    const result = await runProductionReset(sb, context.userId, true);
+    return { ...result, backup, usersDeleted: 0, status: result.status as "clean" | "partial" };
   });
 
-
-// ============================================================
-// Prepare System for Launch (Super Admin only)
-// Wipes operational/transactional data while preserving:
-// users, roles, settings, dropdowns, entities (agents/companies/
-// merchants/investors/currency suppliers), cash boxes, branding,
-// pricing config and backup history.
-// ============================================================
+// Super Admin only. Explicit scope + extra typed confirmation for core deletion.
+// An emergency backup is mandatory before enabling this production-facing action.
 async function ensureSuperAdmin(supabase: any, userId: string) {
-  const { data } = await supabase
-    .from("profiles")
-    .select("is_super_admin")
-    .eq("id", userId)
-    .maybeSingle();
-  if (!data?.is_super_admin) throw new Response("Forbidden: Super Admin only", { status: 403 });
+  const { data } = await supabase.from("profiles").select("is_super_admin,is_active,invite_accepted").eq("id", userId).maybeSingle();
+  if (!data?.is_super_admin || !data.is_active || !data.invite_accepted) throw new Response("Forbidden: Super Admin only", { status: 403 });
 }
-
-// Tables wiped fully (children before parents to avoid FK issues).
-const LAUNCH_WIPE_ORDER: readonly string[] = [
-  "payment_splits",
-  "expense_deductions",
-  "expenses",
-  "transactions",
-  "company_transactions",
-  "merchant_cash_collections",
-  "investor_transactions",
-  "currency_supplier_transactions",
-  "usd_treasury_transactions",
-  "submissions",
-  "executions",
-  "activity_logs",
-  "import_batches",
-];
-
-// Core entities (wiped only when wipeCoreEntities=true).
-const CORE_ENTITY_DEPENDENTS: readonly string[] = [
-  "company_pricing_rules",
-];
-const CORE_ENTITIES: readonly string[] = [
-  "agents",
-  "issuing_companies",
-  "merchants",
-  "currency_suppliers",
-];
 
 export const prepareForLaunch = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { confirm?: string; wipeCoreEntities?: boolean } | undefined) => ({
-    confirm: d?.confirm ?? "",
-    wipeCoreEntities: d?.wipeCoreEntities === true,
-  }))
+  .inputValidator((d: { confirm?: string; wipeCoreEntities?: boolean; coreConfirmation?: string }) => {
+    if (d?.confirm !== "PREPARE" || typeof d.wipeCoreEntities !== "boolean") {
+      throw new Error("Confirmation and explicit reset scope required");
+    }
+    if (d.wipeCoreEntities && d.coreConfirmation?.trim() !== "تأكيد") {
+      throw new Error("عبارة تأكيد حذف الكيانات غير مطابقة");
+    }
+    return { wipeCoreEntities: d.wipeCoreEntities };
+  })
   .handler(async ({ data, context }) => {
     await ensureSuperAdmin(context.supabase, context.userId);
-    if (data.confirm !== "PREPARE") {
-      throw new Error("Confirmation phrase required");
-    }
     const sb = admin();
-
-    const { data: rpcData, error: rpcErr } = await sb.rpc(
-      "reset_production_business_data" as any,
-      { p_confirm: "تهيئة الإنتاج نهائياً", p_user_id: context.userId } as any,
-    );
-    if (rpcErr) throw new Error(`فشل تنفيذ التهيئة الذرّية: ${rpcErr.message}`);
-    const rpcResult: any = rpcData ?? {};
-    if (rpcResult.success !== true || Number(rpcResult.remaining?.agents ?? 1) !== 0 || Number(rpcResult.remaining?.agentReferences ?? 1) !== 0) {
-      throw new Error("فشل تحقق حذف الوكلاء داخل قاعدة البيانات");
-    }
-    const summary: Record<string, number> = rpcResult.deleted ?? {};
-    const totalDeleted = Object.entries(summary)
-      .filter(([k]) => k !== "cash_boxes_reset")
-      .reduce((sum, [, v]) => sum + (Number(v) || 0), 0);
-
-    // Reset cash box balances to zero (entities preserved).
-    const boxesReset = Number(summary.cash_boxes_reset || 0);
-
-    return {
-      summary,
-      totalDeleted,
-      cashBoxesReset: boxesReset,
-      status: "clean" as const,
-      resetProof: rpcResult,
-    };
+    const backup = await emergencyBackup(context.userId, true);
+    const result = await runProductionReset(sb, context.userId, data.wipeCoreEntities);
+    return { ...result, backup };
   });

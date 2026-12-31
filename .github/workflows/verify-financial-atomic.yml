@@ -27,5 +27,7 @@ jobs:
         run: npm run test:execution-save
       - name: Test trip reconciliation
         run: npm run test:trip-reconciliation
+      - name: Verify scoped production reset and rollback in isolated PostgreSQL
+        run: npm run test:production-reset
       - name: Production build
         run: npm run build
