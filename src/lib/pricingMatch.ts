@@ -18,7 +18,7 @@ export type PricingRule = {
   currency: string;
 };
 
-import { PRICING_CURRENCIES } from "./pricingRuleKey";
+import { PRICING_CURRENCIES, pricingRuleKey } from "./pricingRuleKey";
 export { PRICING_CURRENCIES };
 export type PricingCurrency = (typeof PRICING_CURRENCIES)[number];
 
@@ -92,5 +92,11 @@ export async function resolveAgentPrice(ctx: ResolveContext): Promise<{
     if (!best || s > best.score) best = { rule: r, score: s };
   }
   if (!best) return { rule: null, agentPrice: null, reason: "لا يوجد سعر مطابق في ملف تسعير الشركة" };
+  // Fail closed on legacy identical rules rather than choosing an arbitrary
+  // price; distinct sets of wildcard factors retain the existing match logic.
+  const identity = pricingRuleKey(best.rule);
+  if (rules.filter(r => pricingRuleKey(r) === identity).length > 1) {
+    return { rule: null, agentPrice: null, reason: "يوجد أكثر من سعر لنفس عوامل التسعير. راجع ملف الأسعار أولاً." };
+  }
   return { rule: best.rule, agentPrice: Number(best.rule.agent_price) || 0 };
 }

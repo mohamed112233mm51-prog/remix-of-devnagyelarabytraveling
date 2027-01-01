@@ -1,11 +1,13 @@
 import type { ImportSpec, FieldSpec } from "./specs";
 
 export type RowError = { row: number; field: string; label: string; message: string };
+export type DuplicateDetail = { row: number; kind: "existing" | "same" | "conflict"; data: Record<string, any>; relatedRows?: number[] };
 export type ValidationResult = {
   validRows: Record<string, any>[];
   errors: RowError[];
   duplicates: number;
   totalRows: number;
+  duplicateDetails?: DuplicateDetail[];
 };
 
 export type Lookups = {
@@ -130,6 +132,8 @@ export function validateRows(
   const errors: RowError[] = [];
   const seenInBatch = new Set<string>();
   let duplicates = 0;
+  const grouped = new Map<string, { row: number; data: Record<string, any> }[]>();
+  const duplicateDetails: DuplicateDetail[] = [];
 
   rows.forEach((srcRow, idx) => {
     const rowNum = idx + 2; // +1 header +1 1-based
@@ -172,6 +176,12 @@ export function validateRows(
     if (spec.dedupeKey) {
       const key = spec.dedupeKey(out);
       if (key) {
+        if (spec.dedupeValueKey) {
+          const group = grouped.get(key) || [];
+          group.push({ row: rowNum, data: out });
+          grouped.set(key, group);
+          return;
+        }
         if (existingKeys.has(key) || seenInBatch.has(key)) {
           duplicates++;
           return;
@@ -183,5 +193,24 @@ export function validateRows(
     validRows.push(out);
   });
 
+  // A pricing identity represents exactly one rule. Existing rows are never
+  // overwritten by import; conflicting file rows are ALL held for review so
+  // data/file ordering cannot choose a different price.
+  if (spec.dedupeValueKey) {
+    for (const [key, group] of grouped) {
+      const existing = existingKeys.has(key);
+      const conflict = new Set(group.map(r => spec.dedupeValueKey!(r.data))).size > 1;
+      if (!existing && !conflict) validRows.push(group[0].data);
+      const skipped = existing || conflict ? group : group.slice(1);
+      for (const item of skipped) duplicateDetails.push({
+        row: item.row, data: item.data,
+        kind: existing ? "existing" : conflict ? "conflict" : "same",
+        relatedRows: group.slice(0, 11).filter(r => r.row !== item.row).slice(0, 10).map(r => r.row),
+      });
+    }
+    duplicateDetails.sort((a, b) => a.row - b.row);
+    duplicates = duplicateDetails.length;
+    return { validRows, errors, duplicates, totalRows: rows.length, duplicateDetails };
+  }
   return { validRows, errors, duplicates, totalRows: rows.length };
 }

@@ -64,8 +64,17 @@ test("optional blanks remain unrestricted and default zero commission/currency; 
 test("duplicates are determined only by the existing pricing factors, not currency or amount",()=>{
  const first=validate([row()]).validRows[0];
  const v=validate([row({"سعر الشركة *":"1500","العملة":"EGP"}),row({"شريحة الوكيل *":"B"}),row({"شريحة الوكيل *":"B","سعر الشركة *":"500"})],new Set([pricingRuleKey(first)]));
- assert.equal(v.duplicates,2);assert.equal(v.validRows.length,1);assert.equal(v.validRows[0].agent_tier,"B");
+ assert.equal(v.duplicates,3);assert.equal(v.validRows.length,0);assert.deepEqual(v.duplicateDetails.map(d=>d.kind),["existing","conflict","conflict"]);
  assert.equal(pricingRuleKey({...first,airline:null}),pricingRuleKey({...first,airline:""}));
+});
+test("identical repeated rows import once; divergent prices are all held, regardless of order",()=>{
+ const a=row(), b=row({"سعر الشركة *":"500"}), third=row({"شريحة الوكيل *":"B"});
+ const exact=validate([a,a]); assert.equal(exact.validRows.length,1); assert.equal(exact.duplicates,1);
+ assert.equal(exact.duplicateDetails[0].kind,"same");
+ for(const rows of [[a,b,third],[b,a,third]]){
+   const result=validate(rows);assert.equal(result.validRows.length,1);assert.equal(result.validRows[0].agent_tier,"B");
+   assert.equal(result.duplicates,2);assert.deepEqual(result.duplicateDetails.map(d=>d.kind),["conflict","conflict"]);
+ }
 });
 test("ambiguous company names and duplicated manual mappings are rejected",()=>{
  const map=pricingCompanyLookup([...companies,{id:"other",company_name:"شركة أولى",status:"نشط"}]);

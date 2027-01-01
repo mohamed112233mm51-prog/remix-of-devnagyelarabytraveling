@@ -30,6 +30,6 @@ jobs:
       - name: Verify scoped production reset and rollback in isolated PostgreSQL
         run: npm run test:production-reset
       - name: Pricing import and pricing regression
-        run: node --experimental-strip-types --test tests/pricingImport.test.mjs tests/companyPricingInline.test.mjs tests/executionServicePricing.test.mjs tests/passengerClassificationIO.test.mjs tests/passengerClassification.test.ts
+        run: node --experimental-strip-types --test tests/pricingUniqueness.test.mjs tests/pricingImport.test.mjs tests/companyPricingInline.test.mjs tests/executionServicePricing.test.mjs tests/passengerClassificationIO.test.mjs tests/passengerClassification.test.ts
       - name: Production build
         run: npm run build

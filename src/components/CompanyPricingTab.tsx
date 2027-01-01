@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { confirmDialog } from "@/lib/confirm";
 import { checkPerm } from "@/hooks/usePerm";
 import { useAuth } from "@/hooks/useAuth";
-import { pricingRuleKey } from "@/lib/pricingRuleKey";
+import { pricingRuleKey, pricingValueKey, isPricingDuplicateError } from "@/lib/pricingRuleKey";
 import type { PricingRule } from "@/lib/pricingMatch";
 import { currencyShortLabel, PRICING_CURRENCIES } from "@/lib/pricingMatch";
 import { PriceLookup } from "@/components/PriceLookup";
@@ -146,18 +146,30 @@ function CompanyPricingEditor({ companyId, tierPages }: CompanyPricingProps) {
     return pageRules.filter((rule) => matchingIds.has(rule.id) || rule.id === savedRowId);
   }, [pageRules, filtersActive, filteredRules, savedRowId]);
 
-  const load = async () => {
+  const load = async (): Promise<PricingRule[] | null> => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from("company_pricing_rules" as any)
-      .select("*")
-      .eq("company_id", companyId)
-      .order("service_type", { ascending: true })
-      .order("created_at", { ascending: true })
-      .order("id", { ascending: true });
-    setLoading(false);
-    if (error) { toast.error(error.message); return; }
-    setRules((data || []) as unknown as PricingRule[]);
+    try {
+      const all: PricingRule[] = [];
+      const pageSize = 500;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase
+          .from("company_pricing_rules" as any)
+          .select("*")
+          .eq("company_id", companyId)
+          .order("service_type", { ascending: true })
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(offset, offset + pageSize - 1);
+        if (error || !Array.isArray(data)) throw new Error(error?.message || "تعذر تحميل أسعار الشركة");
+        all.push(...data as unknown as PricingRule[]);
+        if (data.length < pageSize) break;
+      }
+      setRules(all);
+      return all;
+    } catch (error: any) {
+      toast.error(error.message);
+      return null;
+    } finally { setLoading(false); }
   };
   useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyId]);
 
@@ -181,6 +193,36 @@ function CompanyPricingEditor({ companyId, tierPages }: CompanyPricingProps) {
 
 
 
+  // Only offer an explicit edit of the existing row, never an insert or an
+  // implicit overwrite. A second save click is required after reviewing it.
+  const offerExistingPrice = async (current: Row, candidates: PricingRule[]) => {
+    if (candidates.length !== 1) {
+      toast.error("توجد أسعار متكررة قديمة لنفس العوامل. راجعها قبل الحفظ.");
+      return;
+    }
+    const dup = candidates[0];
+    if (!perm.edit) { toast.error("تم تسعير هذه الخدمة من قبل، ولا تملك صلاحية تعديل السعر الموجود."); return; }
+    const same = pricingValueKey(current) === pricingValueKey(dup);
+    const msg = same
+      ? `تم تسعير هذه الخدمة من قبل بنفس العوامل والأسعار.
+سعر الشركة: ${dup.company_price} ${dup.currency}
+سعر الوكيل: ${dup.agent_price} ${dup.currency}`
+      : `تم تسعير هذه الخدمة من قبل بنفس العوامل ولكن بأسعار مختلفة.
+السابق: الشركة ${dup.company_price} / الوكيل ${dup.agent_price} ${dup.currency}
+المقترح: الشركة ${current.company_price} / الوكيل ${computeAgentPrice(current)} ${current.currency}
+يمكنك مراجعة السعر الموجود وتعديله دون إنشاء سعر مكرر.`;
+    const ok = await confirmDialog(msg, { confirmLabel: "تعديل السعر الموجود", cancelLabel: "إلغاء" });
+    if (!ok) return;
+    if (!current.id) clearAddBuffer();
+    setFiltersActive(false);
+    setSavedRowId(dup.id);
+    setDraft({
+      ...dup, company_price: current.company_price,
+      commission_type: current.commission_type, commission_value: current.commission_value,
+      currency: current.currency,
+    });
+  };
+
   const save = async () => {
     if (!draft || savingRef.current) return;
     if (draft.id ? !perm.edit : !perm.create) return toast.error("لا تملك صلاحية الحفظ");
@@ -201,20 +243,14 @@ function CompanyPricingEditor({ companyId, tierPages }: CompanyPricingProps) {
       };
       delete payload.id;
       delete payload.agent_price;
+      delete payload.created_at;
+      delete payload.updated_at;
 
-      // Duplicate check on matching factors (empty matches empty only)
-      const dup = rules.find((r) => r.id !== draft.id && pricingRuleKey(r) === pricingRuleKey(draft));
-      if (dup) {
-        const newCompanyPrice = Number(payload.company_price) || 0;
-        const newAgentPrice = computeAgentPrice(draft);
-        const oldCompanyPrice = Number(dup.company_price) || 0;
-        const oldAgentPrice = Number(dup.agent_price) || 0;
-        const samePrice = oldCompanyPrice === newCompanyPrice && oldAgentPrice === newAgentPrice;
-        const msg = samePrice
-          ? `تم تسعير هذه الخدمة من قبل.\nسعر الشركة: ${oldCompanyPrice}\nسعر الوكيل: ${oldAgentPrice}\nهذه الخدمة مسجلة مسبقاً بنفس العوامل المؤثرة وبنفس الأسعار.`
-          : `تم العثور على تسعير سابق لهذه الخدمة.\nالسعر السابق للشركة: ${oldCompanyPrice}\nالسعر السابق للوكيل: ${oldAgentPrice}\nالسعر الجديد للشركة: ${newCompanyPrice}\nالسعر الجديد للوكيل: ${newAgentPrice}\nهذه الخدمة مسجلة بنفس العوامل المؤثرة ولكن بأسعار مختلفة.`;
-        const ok = await confirmDialog(msg, { confirmLabel: "متابعة الحفظ", cancelLabel: "إلغاء" });
-        if (!ok) return;
+      const matching = (items: PricingRule[]) => items.filter(r => r.id !== draft.id && pricingRuleKey(r) === pricingRuleKey(draft));
+      const duplicates = matching(rules);
+      if (duplicates.length) {
+        await offerExistingPrice(draft, duplicates);
+        return;
       }
 
       // Trigger recomputes agent_price; we don't send it.
@@ -222,7 +258,18 @@ function CompanyPricingEditor({ companyId, tierPages }: CompanyPricingProps) {
         ? supabase.from("company_pricing_rules" as any).update(payload).eq("id", draft.id)
         : supabase.from("company_pricing_rules" as any).insert(payload);
       const { data, error } = await query.select("*").single();
-      if (error) return toast.error(error.message);
+      if (error) {
+        // Another user/import may have created the same rule since the list
+        // was loaded. PostgreSQL is authoritative; never retry as an insert.
+        if (isPricingDuplicateError(error)) {
+          const fresh = await load();
+          const conflicts = fresh ? matching(fresh) : [];
+          if (conflicts.length) await offerExistingPrice(draft, conflicts);
+          else toast.error("تم تسعير هذه الخدمة من قبل. حدّث القائمة وراجع السعر الموجود.");
+          return;
+        }
+        return toast.error(error.message);
+      }
       const saved = data as unknown as PricingRule;
       const wasNew = !draft.id;
       preserveViewport();
@@ -254,30 +301,12 @@ function CompanyPricingEditor({ companyId, tierPages }: CompanyPricingProps) {
     toast.success("تم حذف سعر الخدمة بنجاح");
   };
 
-  const duplicate = async (r: PricingRule) => {
-    if (!perm.create) return toast.error("لا تملك صلاحية الإضافة");
-    try {
-      const { id, created_at, updated_at, agent_price, ...rest } = r as any;
-      const { data, error } = await supabase
-        .from("company_pricing_rules" as any)
-        .insert({ ...rest, company_id: companyId })
-        .select()
-        .single();
-      if (error) throw error;
-      preserveViewport();
-      const copied = data as unknown as PricingRule;
-      setRules((current) => {
-        const next = [...current];
-        next.splice(current.findIndex((rule) => rule.id === r.id) + 1, 0, copied);
-        return next;
-      });
-      setSavedRowId(copied.id);
-      toast.success("تم تكرار سطر التسعير بنجاح");
-      if (data) setDraft(data as any);
-    } catch (e) {
-      console.error("duplicate pricing rule failed", e);
-      toast.error("تعذر تكرار سطر التسعير");
-    }
+  const duplicate = (r: PricingRule) => {
+    if (!perm.create || draft || savingRef.current) return;
+    // Copy only into an unsaved draft. Saving uses the same identity check
+    // and database constraint as a new manual price or Excel import.
+    const { id, agent_price, created_at, updated_at, ...rest } = r as PricingRule & { created_at?: string; updated_at?: string };
+    setDraft({ ...rest, company_id: companyId });
   };
 
   const renderDraftRow = () => draft ? (
@@ -620,27 +649,17 @@ function ImportFromCompanyModal(props: {
     if (!findActiveCompany(props.companies, sourceId)) return toast.error(ACTIVE_COMPANY_REQUIRED);
     setBusy(true);
     try {
-      let q = supabase.from("company_pricing_rules" as any).select("*").eq("company_id", sourceId);
-      if (service) q = q.eq("service_type", service);
-      const { data, error } = await q;
+      if (mode === "replace" && !(await confirmDialog(
+        "سيتم استبدال أسعار الشركة المستهدفة للخدمات المحددة. هل تريد المتابعة؟",
+        { confirmLabel: "استبدال", cancelLabel: "إلغاء" },
+      ))) return;
+      const { data, error } = await supabase.rpc("copy_company_pricing_rules_atomic" as any, {
+        p_source_company_id: sourceId, p_target_company_id: props.targetCompanyId,
+        p_service_type: service || null, p_replace: mode === "replace",
+      } as any);
       if (error) throw error;
-      const rows = (data || []) as any[];
-      if (rows.length === 0) { toast.error("لا توجد أسعار مطابقة في الشركة المصدر"); setBusy(false); return; }
-
-      if (mode === "replace") {
-        let del = supabase.from("company_pricing_rules" as any).delete().eq("company_id", props.targetCompanyId);
-        if (service) del = del.eq("service_type", service);
-        const { error: dErr } = await del;
-        if (dErr) throw dErr;
-      }
-
-      const payload = rows.map((r) => {
-        const { id, created_at, updated_at, agent_price, ...rest } = r;
-        return { ...rest, company_id: props.targetCompanyId };
-      });
-      const { error: iErr } = await supabase.from("company_pricing_rules" as any).insert(payload);
-      if (iErr) throw iErr;
-      toast.success(`تم استيراد ${payload.length} سعر`);
+      const result = data as unknown as { inserted: number; skipped: number };
+      toast.success(`تم استيراد ${result.inserted} سعر${result.skipped ? ` — تم تجاوز ${result.skipped} سعر موجود بنفس العوامل؛ عدّله من ملف التسعير عند الحاجة` : ""}`);
       props.onDone();
     } catch (e: any) {
       toast.error(e?.message || "فشل الاستيراد");
@@ -667,10 +686,10 @@ function ImportFromCompanyModal(props: {
           <div className="form-group" style={{ gridColumn: "1 / -1" }}><label>الوضع</label>
             <div style={{ display: "flex", gap: 12 }}>
               <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                <input type="radio" checked={mode === "merge"} onChange={() => setMode("merge")} /> دمج (إضافة فوق الحالي)
+                <input type="radio" checked={mode === "merge"} onChange={() => setMode("merge")} /> دمج (إضافة الأسعار الجديدة فقط)
               </label>
               <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                <input type="radio" checked={mode === "replace"} onChange={() => setMode("replace")} /> استبدال (حذف ثم إضافة)
+                <input type="radio" checked={mode === "replace"} onChange={() => setMode("replace")} /> استبدال الأسعار المحددة
               </label>
             </div>
           </div>

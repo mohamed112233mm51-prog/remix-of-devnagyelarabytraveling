@@ -1,5 +1,5 @@
 import type { ImportSpec, FieldSpec } from "./specs.ts";
-import { pricingRuleKey, PRICING_CURRENCIES } from "../pricingRuleKey.ts";
+import { pricingRuleKey, pricingValueKey, PRICING_CURRENCIES } from "../pricingRuleKey.ts";
 import { normalizeImportText } from "./validate.ts";
 
 export const PRICING_IMPORT_ID = "company_pricing_rules";
@@ -48,6 +48,7 @@ export const pricingImportSpec: ImportSpec = {
     return row; // agent_price is always calculated by trg_cpr_calc, never imported.
   },
   dedupeKey: pricingRuleKey,
+  dedupeValueKey: pricingValueKey,
 };
 
 export function withPricingImportOptions(spec: ImportSpec, options: PricingOptions): ImportSpec {

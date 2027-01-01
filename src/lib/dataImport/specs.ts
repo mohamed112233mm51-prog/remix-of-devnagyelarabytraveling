@@ -32,6 +32,8 @@ export type ImportSpec = {
   exampleRows?: Record<string, any>[];
   // returns a normalised "dedupe key" string for one row to skip duplicates
   dedupeKey?: (row: Record<string, any>) => string;
+  /** Compare duplicate content; if prices disagree, hold the entire group for review. */
+  dedupeValueKey?: (row: Record<string, any>) => string;
 };
 
 const S = {

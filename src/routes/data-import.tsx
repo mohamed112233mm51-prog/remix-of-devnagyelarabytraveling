@@ -12,7 +12,7 @@ import { confirmDialog } from "@/lib/confirm";
 import { IMPORT_SPECS, getSpec, type ImportSpec } from "@/lib/dataImport/specs";
 import { parseFile, type ParsedFile } from "@/lib/dataImport/parse";
 import { suggestMapping } from "@/lib/dataImport/mapper";
-import { validateRows, type Lookups, type RowError } from "@/lib/dataImport/validate";
+import { validateRows, type Lookups, type ValidationResult } from "@/lib/dataImport/validate";
 import { batchInsert, recordBatch, undoBatch } from "@/lib/dataImport/insert";
 import { downloadTemplate } from "@/lib/dataImport/templates";
 import { autoCreateMissingLookups } from "@/lib/dataImport/autoCreate";
@@ -477,12 +477,12 @@ function MappingStep({ spec, headers, mapping, setMapping, onBack, onNext }: {
 
 function PreviewStep({ spec, parsed, validation, importing, progress, onBack, onRun, pricingContext }: {
   spec: ImportSpec; parsed: ParsedFile;
-  validation: { validRows: any[]; errors: RowError[]; duplicates: number; totalRows: number };
+  validation: ValidationResult;
   importing: boolean; progress: number;
   onBack: () => void; onRun: () => void;
   pricingContext: PricingImportContext | null;
 }) {
-  const { validRows, errors, duplicates, totalRows } = validation;
+  const { validRows, errors, duplicates, totalRows, duplicateDetails } = validation;
   const pricing = spec.id === PRICING_IMPORT_ID;
   const cols = pricing ? spec.fields.map(f => f.dbColumn || f.key) : Object.keys(validRows[0] || {}).slice(0, 6);
   const companyNames = new Map(pricingContext?.companies.map(c => [c.id, c.company_name]) || []);
@@ -510,7 +510,7 @@ function PreviewStep({ spec, parsed, validation, importing, progress, onBack, on
         <Stat label="مكررة" value={duplicates} color="var(--gold)" />
       </div>
 
-      {pricing && <p style={{ fontSize: 12, marginBottom: 12, color: "var(--text2)" }}>استيراد إضافي فقط: القواعد المكررة تُتجاوز، والأسعار الحالية لا تُستبدل. الخانات الاختيارية الفارغة تعني جميع القيم. سعر الوكيل يُحسب تلقائيًا بواسطة النظام.</p>}
+      {pricing && <p style={{ fontSize: 12, marginBottom: 12, color: "var(--text2)" }}>استيراد إضافي فقط: الأسعار الموجودة لا تُستبدل. عند وجود أسعار مختلفة لنفس العوامل داخل الملف، تُتجاوز جميع صفوف التعارض حتى تصحيحها. الخانات الاختيارية الفارغة تعني جميع القيم. سعر الوكيل يُحسب تلقائيًا.</p>}
 
       {importing && (
         <div style={{ marginBottom: 14 }}>
@@ -520,6 +520,31 @@ function PreviewStep({ spec, parsed, validation, importing, progress, onBack, on
         </div>
       )}
 
+      {pricing && !!duplicateDetails?.length && (
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ fontWeight: 800, fontSize: 14, color: "var(--gold)", marginBottom: 6 }}>تنبيه: أسعار موجودة أو مكررة ({duplicateDetails.length})</div>
+          <div style={{ maxHeight: 240, overflow: "auto", border: "1px solid var(--border)", borderRadius: 8 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+              <thead style={{ background: "var(--bg3)" }}><tr>
+                <th style={{ padding: 8, textAlign: "right" }}>الصف</th>
+                <th style={{ padding: 8, textAlign: "right" }}>الشركة / الخدمة / الشريحة</th>
+                <th style={{ padding: 8, textAlign: "right" }}>سبب التجاوز</th>
+              </tr></thead>
+              <tbody>{duplicateDetails.map(d => (
+                <tr key={d.row} style={{ borderTop: "1px solid var(--border)" }}>
+                  <td style={{ padding: 8 }}>{d.row}</td>
+                  <td style={{ padding: 8 }}>{companyNames.get(d.data.company_id)} / {d.data.service_type} / {d.data.agent_tier} — {d.data.company_price} {d.data.currency}</td>
+                  <td style={{ padding: 8 }}>
+                    {d.kind === "existing" ? <>تم تسعير الخدمة من قبل بنفس العوامل. <Link to="/service-pricing" search={{ company: d.data.company_id, tier: d.data.agent_tier }} hash="manage">تعديل السعر الموجود</Link></>
+                      : d.kind === "conflict" ? `أسعار مختلفة لنفس العوامل (من الصفوف: ${d.relatedRows?.join("، ")}). راجع الملف؛ لن يُستورد أي سعر من هذه المجموعة.`
+                      : `سعر مكرر بنفس العوامل والقيم داخل الملف (من الصفوف: ${d.relatedRows?.join("، ")}).`}
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </div>
+      )}
       {errors.length > 0 && (
         <div style={{ marginBottom: 14 }}>
           <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 6, display: "flex", alignItems: "center", gap: 6, color: "var(--red)" }}>

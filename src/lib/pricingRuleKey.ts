@@ -11,3 +11,16 @@ export function pricingRuleKey(row: Record<string, any>): string {
   // Null and empty both represent an unrestricted factor in resolveAgentPrice.
   return JSON.stringify(PRICING_MATCH_FIELDS.map(field => row[field] == null || row[field] === "" ? null : String(row[field])));
 }
+
+/** Price content is not identity: used only to explain divergent duplicates. */
+export function pricingValueKey(row: Record<string, any>): string {
+  return JSON.stringify([
+    Number(row.company_price ?? 0), row.commission_type ?? "percentage",
+    Number(row.commission_value ?? 0), String(row.currency || "EGP").toUpperCase(),
+  ]);
+}
+
+export const PRICING_UNIQUE_INDEX = "company_pricing_rules_unique_factors";
+export function isPricingDuplicateError(error: any): boolean {
+  return error?.code === "23505" && String(error?.message || "").includes(PRICING_UNIQUE_INDEX);
+}

@@ -5,7 +5,7 @@ import { loadTsModule, flush, deferred } from "./helpers/loadTsModule.mjs";
 const options = { service_type: ["استقبال", "تذكرة"], agent_tier: ["A", "B"], departure_from: ["القاهرة"], destination: ["بنغازي"], airline: ["الأفريقية"], execution_status: ["سريع"], passenger_type: ["بالغ", "سيدات"] };
 const base = { id: "r1", company_id: "c1", service_type: "استقبال", agent_tier: "A", departure_from: null, destination: null, airline: null, approval_company_id: null, status: null, passenger_type: "بالغ", company_price: 100, commission_type: "fixed", commission_value: 10, agent_price: 110, currency: "EGP" };
 function setup(seed = [base], page = null) {
-  let cells = [], effects = [], cursor = 0, dirty = false, tree, companyId = "c1", admin = true, failure = false, hold = null, confirm = false, beforeLayout = null;
+  let cells = [], effects = [], cursor = 0, dirty = false, tree, companyId = "c1", admin = true, failure = false, hold = null, confirm = false, beforeLayout = null, race = false;
   let rows = structuredClone(seed);
   const calls = [], reads = [], renders = [], messages = [], confirmations = [], storage = new Map();
   const depsChanged = (a, b) => !a || b.some((v, i) => !Object.is(v, a[i]));
@@ -24,8 +24,8 @@ function setup(seed = [base], page = null) {
   const window = { sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) } };
   const persistent = loadTsModule("src/hooks/usePersistentState.ts", { react }, { window });
   const supabase = { from(table) {
-    let method = "select", payload, filters = [], orders = [], single = false;
-    const q = { select() { return q; }, order(key) { orders.push(key); return q; }, single() { single = true; return q; }, eq(key, value) { filters.push([key, value]); return q; },
+    let method = "select", payload, filters = [], orders = [], single = false, offset = 0, end = Infinity;
+    const q = { select() { return q; }, range(from, to) { offset = from; end = to; return q; }, order(key) { orders.push(key); return q; }, single() { single = true; return q; }, eq(key, value) { filters.push([key, value]); return q; },
       insert(value) { method = "insert"; payload = value; return q; }, update(value) { method = "update"; payload = value; return q; },
       async then(resolve) {
         if (method === "select") {
@@ -34,11 +34,16 @@ function setup(seed = [base], page = null) {
             for (const key of orders) { const diff = String(a[key] ?? "").localeCompare(String(b[key] ?? "")); if (diff) return diff; }
             return 0;
           });
-          return resolve({ data, error: null });
+          return resolve({ data: data.slice(offset, end + 1), error: null });
         }
         calls.push({ method, table, payload, filters });
         if (hold) { const wait = hold; hold = null; await wait.promise; }
         if (failure) return resolve({ error: { message: "save failed" } });
+        if (race) {
+          race = false;
+          rows.push({ ...payload, id: "race", agent_price: Number(payload.company_price) });
+          return resolve({ error: { code: "23505", message: 'duplicate key violates unique constraint "company_pricing_rules_unique_factors"' } });
+        }
         const price = r => ({ ...r, agent_price: r.commission_type === "fixed" ? r.company_price + r.commission_value : r.company_price * (1 + r.commission_value / 100) });
         let saved;
         if (method === "insert") { saved = price({ ...payload, id: `new-${calls.length}` }); rows.push(saved); }
@@ -79,7 +84,7 @@ function setup(seed = [base], page = null) {
   const change = async (label, value) => { const field = nodes().find(n => n.props.ariaLabel === label || n.props["aria-label"] === label); assert.ok(field); field.props.onChange(field.type === "select" ? { target: { value } } : value); await settle(); };
   render();
   return { settle, nodes, find, newRow, add, action, change, calls, reads, renders, messages, confirmations, storage,
-    fail(value = true) { failure = value; }, allowDuplicate(value = true) { confirm = value; },
+    fail(value = true) { failure = value; }, race() { race = true; }, allowDuplicate(value = true) { confirm = value; },
     pause() { hold = deferred(); return hold; },
     beforeNextLayout(callback) { beforeLayout = callback; },
     async permission(value) { admin = value; render(); await settle(); },
@@ -150,12 +155,34 @@ test("required factors prevent an invalid insert", async () => {
   await h.action(h.find("button", "حفظ السعر الجديد")); assert.deepEqual(h.calls, []); assert.ok(h.messages.includes("اختر الخدمة"));
 });
 
-test("duplicate factors still require confirmation before any insert", async () => {
+test("duplicate factors never insert; confirmation opens existing rule for explicit review and update", async () => {
   const h = setup(); await h.settle(); await h.action(h.add());
-  h.nodes().filter(n => n.type === "searchable-select")[5].props.onChange("بالغ"); await h.settle();
+  h.nodes().filter(n=>n.type==="searchable-select")[5].props.onChange("بالغ"); await h.settle();
+  await h.change("سعر الشركة", 200);
   await h.action(h.find("button", "حفظ السعر الجديد"));
   assert.equal(h.confirmations.length, 1); assert.deepEqual(h.calls, []); assert.ok(h.newRow());
-  h.allowDuplicate(); await h.action(h.find("button", "حفظ السعر الجديد")); assert.equal(h.calls.length, 1);
+  h.allowDuplicate(); await h.action(h.find("button", "حفظ السعر الجديد"));
+  assert.equal(h.calls.length, 0); assert.ok(h.find("tr", "تعديل سعر الخدمة"));
+  await h.action(h.find("button", "حفظ تعديل السعر"));
+  assert.equal(h.calls.length, 1); assert.equal(h.calls[0].method, "update");
+  assert.deepEqual(h.calls[0].filters, [["id","r1"]]); assert.equal(h.calls[0].payload.company_price, 200);
+});
+
+test("editing factors into another existing price never overwrites either row without a second save", async () => {
+  const h = setup([base, {...base,id:"r2",passenger_type:"سيدات"}]); await h.settle();
+  await h.action(h.find("button","تعديل")); h.nodes().filter(n=>n.type==="searchable-select")[5].props.onChange("سيدات"); await h.settle();
+  h.allowDuplicate(); await h.action(h.find("button","حفظ تعديل السعر"));
+  assert.equal(h.calls.length,0);
+  await h.action(h.find("button","حفظ تعديل السعر"));
+  assert.equal(h.calls[0].method,"update"); assert.deepEqual(h.calls[0].filters,[["id","r2"]]);
+});
+
+test("database race rejection reloads the matching rule and offers an edit without retrying the insert", async () => {
+  const h=setup([]); await h.settle(); await h.action(h.add()); h.race(); h.allowDuplicate();
+  await h.action(h.find("button","حفظ السعر الجديد"));
+  assert.equal(h.calls.length,1); assert.ok(h.find("tr","تعديل سعر الخدمة"));
+  await h.action(h.find("button","حفظ تعديل السعر"));
+  assert.equal(h.calls.length,2); assert.equal(h.calls[1].method,"update"); assert.deepEqual(h.calls[1].filters,[["id","race"]]);
 });
 
 test("pending save disables fields/cancel/add and repeated clicks insert only once", async () => {
@@ -261,13 +288,22 @@ test("save restores nested vertical positions and RTL horizontal scrolling befor
   assert.equal(h.find("table").props.style.minWidth, 2200);
 });
 
-test("duplicating a row opens the copy next to its source without reloading neighbors", async () => {
+test("copying a row is an unsaved draft; cancel leaves all existing rows untouched", async () => {
   const h = setup(orderedRows); await h.settle(); const reads = h.reads.length;
   await h.action(h.nodes().filter(n => n.type === "button" && n.props["aria-label"] === "تكرار")[1]);
-  assert.ok(h.find("tr", "تعديل سعر الخدمة"));
-  await h.action(h.find("button", "إلغاء تعديل السعر"));
-  assert.deepEqual(visibleIds(h), ["r1", "r2", "new-1", "r3"]);
+  assert.ok(h.newRow()); assert.deepEqual(h.calls,[]);
+  await h.action(h.find("button", "إلغاء إضافة السعر"));
+  assert.deepEqual(visibleIds(h), ["r1", "r2", "r3"]);
   assert.equal(h.reads.length, reads);
+});
+
+test("copy draft can save only changed factors or explicitly edit an existing price", async () => {
+  const h = setup([base]); await h.settle();
+  await h.action(h.find("button","تكرار")); await h.action(h.find("button","حفظ السعر الجديد"));
+  assert.deepEqual(h.calls,[]); assert.equal(h.confirmations.length,1);
+  h.nodes().filter(n=>n.type==="searchable-select")[5].props.onChange("سيدات"); await h.settle(); await h.action(h.find("button","حفظ السعر الجديد"));
+  assert.equal(h.calls.length,1); assert.equal(h.calls[0].method,"insert");
+  assert.equal(h.calls[0].payload.passenger_type,"سيدات");
 });
 
 const tierRows = [base, { ...base, id: "r2", agent_tier: "B", service_type: "تذكرة" }, { ...base, id: "r3", agent_tier: "قديمة", service_type: "خدمة قديمة" }];
